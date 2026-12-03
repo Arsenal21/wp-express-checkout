@@ -55,6 +55,16 @@ class WooCommerce_Payment_Button_Ajax_Handler {
 
 		$wc_order_id = intval( $_POST['order_id'] );
 
+		// Only the visitor's own order (the button data includes the order's total and its order-received URL with the order key).
+		if ( ! self::is_current_visitors_order( $wc_order_id ) ) {
+			wp_send_json(
+				array(
+					'success' => false,
+					'message' => __( 'Error! The order could not be verified. Please reload the checkout page and try again.', 'wp-express-checkout' )
+				)
+			);
+		}
+
 		$woo_button_sc = new WooCommerce_Payment_Button($wc_order_id);
 		$output = $woo_button_sc->wpec_generate_woo_payment_button();
 
@@ -82,6 +92,16 @@ class WooCommerce_Payment_Button_Ajax_Handler {
 
         $wc_order_id = intval( $_POST['order_id'] );
 
+        // Only the visitor's own order (the button data includes the order's total and its order-received URL with the order key).
+        if ( ! self::is_current_visitors_order( $wc_order_id ) ) {
+            wp_send_json(
+                array(
+                    'success' => false,
+                    'message' => __( 'Error! The order could not be verified. Please reload the checkout page and try again.', 'wp-express-checkout' )
+                )
+            );
+        }
+
         $woo_button_sc = new WooCommerce_Payment_Button($wc_order_id);
 
         $button_data = $woo_button_sc->wpec_prepare_woo_payment_button_data();
@@ -105,6 +125,47 @@ class WooCommerce_Payment_Button_Ajax_Handler {
         );
     }
 
+
+	/**
+	 * Whether the WooCommerce order is the current visitor's own order.
+	 *
+	 * WooCommerce saves the order being paid for in the visitor's session ('order_awaiting_payment') before it calls the payment
+	 * gateway, in the classic checkout and in the checkout block ('store_api_draft_order' is the block checkout's draft order).
+	 * A logged-in customer's own order is accepted too.
+	 *
+	 * @param int $wc_order_id The WooCommerce order ID.
+	 *
+	 * @return bool
+	 */
+	public static function is_current_visitors_order( $wc_order_id ) {
+		$wc_order_id = absint( $wc_order_id );
+		if ( empty( $wc_order_id ) || ! function_exists( 'WC' ) || ! function_exists( 'wc_get_order' ) ) {
+			return false;
+		}
+
+		$order = wc_get_order( $wc_order_id );
+		if ( ! $order ) {
+			return false;
+		}
+
+		$session = WC()->session;
+		if ( is_object( $session ) ) {
+			foreach ( array( 'order_awaiting_payment', 'store_api_draft_order' ) as $session_key ) {
+				if ( absint( $session->get( $session_key ) ) === $wc_order_id ) {
+					return true;
+				}
+			}
+		}
+
+		$customer_id = (int) $order->get_customer_id();
+		if ( $customer_id > 0 && get_current_user_id() === $customer_id ) {
+			return true;
+		}
+
+		Logger::log( 'WooCommerce payment button request for an order that is not the current visitor\'s order. Order ID: ' . $wc_order_id, false );
+
+		return false;
+	}
 
 	/**
 	 * Handle the pp_create_order ajax request.

@@ -220,6 +220,11 @@ Fixed after 2.5.6:
   order's link kept working too). Now `View_Downloads::is_order_downloadable()` (status `paid`, filter `wpec_downloadable_order_statuses`)
   is checked when the download links are listed (the Thank You page, the shortcodes, the email tags, the admin downloads box) and when a
   file is downloaded. Tests: test-downloads.php, and the endpoint tests' "Manual checkout: downloads only after the payment" section.
+- WooCommerce order data exposed: the WooCommerce payment button requests (`wpec_wc_generate_button`, `wpec_wc_block_payment_button_data`)
+  returned any order's total and order-received URL (with the order key, which opens the order's details) for the order ID in the request,
+  protected only by a nonce printed for every visitor. Now the order must be the one WooCommerce keeps in the visitor's session
+  (`order_awaiting_payment`, or the checkout block's `store_api_draft_order`), or the logged-in customer's own order.
+  Tests: test-woocommerce-button-requests.php (WooCommerce faked in [phpunit/includes/woocommerce-fakes.php](phpunit/includes/woocommerce-fakes.php)).
 
 ## Decisions (behavior that is kept on purpose)
 
@@ -239,8 +244,9 @@ Phase C
 - Stripe charges the shipping only for products with "This is a physical product" ticked, but the validation adds the shipping for any product with a shipping cost.
 - The manual checkout form sends the address fields shifted by one (`assets/js/wpec-manual-checkout.js`: the city is sent as the state,
   the country as the city, the state as the postal code, the postal code as the country). Found by reading the code; JavaScript isn't tested.
-- The WooCommerce integration (the PayPal and Stripe gateways): it needs WooCommerce installed, so it belongs in the endpoint tests
-  (a test site with WooCommerce). The admin pages (the settings, the product and coupon edit pages, the orders list).
+- The WooCommerce integration's checkout and payment (the PayPal and Stripe gateways, the capture): it needs WooCommerce installed, so it
+  belongs in the endpoint tests (a test site with WooCommerce); only the payment button requests' order check is tested (with fakes).
+  The admin pages (the settings, the product and coupon edit pages, the orders list).
 - PHP 8.2+ deprecation notices in the WooCommerce gateway (dynamic properties), and in the PayPal SDK (`vendor/paypal`, PHP 8.4: implicitly nullable parameters).
 - The subscription webhooks (the Subscriptions add-on), tested with the add-on installed.
 

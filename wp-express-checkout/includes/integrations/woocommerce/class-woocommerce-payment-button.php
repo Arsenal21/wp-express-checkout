@@ -165,7 +165,7 @@ class WooCommerce_Payment_Button {
                                 </button>
                             </div>
 
-                            <div id="<?php echo esc_attr( $args['id'] ); ?>" style="max-width:<?php echo esc_attr( $args['btnStyle']['width'] ); ?>"></div>
+                            <div id="<?php echo esc_attr( $args['id'] ); ?>" style="max-width:<?php echo esc_attr( isset( $args['btnStyle']['width'] ) ? $args['btnStyle']['width'] : '' ); ?>"></div>
 
                             <div class="wpec-button-placeholder" style="display: none; border: 1px solid #E7E9EB; padding:1rem;">
                                 <i><?php esc_html_e( 'This is where the Express Checkout Button will show. View it on the front-end to see how it will look to your visitors', 'wp-express-checkout' ); ?></i>
