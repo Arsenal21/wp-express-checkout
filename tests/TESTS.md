@@ -225,6 +225,9 @@ Fixed after 2.5.6:
   protected only by a nonce printed for every visitor. Now the order must be the one WooCommerce keeps in the visitor's session
   (`order_awaiting_payment`, or the checkout block's `store_api_draft_order`), or the logged-in customer's own order.
   Tests: test-woocommerce-button-requests.php (WooCommerce faked in [phpunit/includes/woocommerce-fakes.php](phpunit/includes/woocommerce-fakes.php)).
+- The orders CSV export's 'Unit Price' and 'Item Amount' were the product's base price only: each selected variation is saved as its own
+  order item, and the export read only the product item. Now they include the variations' prices (the export also has a 'Variations'
+  column). Tests: test-orders-export.php.
 
 ## Decisions (behavior that is kept on purpose)
 

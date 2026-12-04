@@ -181,6 +181,8 @@ None
 * Added the 'wpec_downloadable_order_statuses' filter to change which order statuses allow downloads (default: paid).
 * WooCommerce integration: the payment button requests now only return the data of the visitor's own order (the order in their WooCommerce session, or the logged-in customer's order).
 * WooCommerce integration: fixed a PHP warning (undefined array key "width") when the classic checkout payment button was shown.
+* Added a Variations column (e.g. size) to the orders CSV export.
+* The 'Unit Price' and 'Item Amount' columns of the orders CSV export now include the price of the selected variations (previously they showed the product's base price only).
 
 = 2.5.6 =
 * The order details shown by the [wpec_ty] Thank You page shortcode are now escaped, and the buyer details submitted with the manual and free checkout are sanitized when saved (stored XSS).

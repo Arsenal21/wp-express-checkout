@@ -121,90 +121,119 @@ class Orders_List {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- writing to php://output for a one-time CSV export.
 			$fp = fopen( 'php://output', 'w' );
 
-			// Headers
-			$headers = array(
-				'Order ID',
-				'Transaction ID',
-				'Date',
-				'Item Name',
-				'Quantity',
-				'Unit Price',
-				'Item Amount',
-				'Tax',
-				'Shipping',
-				'Total Amount',
-				'Customer Email',
-				'Customer Name',
-				'IP Address',
-				'Billing Address',
-				'Shipping Address',
-			);
+			fputcsv( $fp, self::get_order_export_headers() );
 
-			$headers = apply_filters('wpec_export_order_headers', $headers);
-
-			fputcsv($fp, $headers);
-			
 			// Loop through the orders and add them to the CSV
 			foreach ($orders as $order) {
 				$order_obj = Orders::retrieve($order->ID);
-				$items = $order_obj->get_items();				
-				$payer = $order_obj->get_data( 'payer' );
-				$billing_address = ! empty( $payer['address'] ) ? implode( ', ', (array) $payer['address'] ) : '';
-				$shipping_address = $order_obj->get_data("shipping_address");
-				$ip = $order_obj->get_ip_address();
-				$tax = 0;
-				$shipping_amount = 0;
-				$item_name = "";
-				$item_quantity = 1;
-				$unit_price = 0;
-				$item_amount = 0;
-				$total_amount = 0;
-				
 
-				foreach ($items as $item) {
-					if($item["type"]=="tax"){
-						$tax = $item["price"];
-					}					
-					else if($item["type"]=="shipping"){
-						$shipping_amount = $item["price"];
-					}		
-					else if($item["type"] == WPEC_PRODUCT_POST_TYPE_SLUG){
-						$item_name = $item["name"];
-						$item_quantity = $item["quantity"];
-						$unit_price = $item["price"];
-						$item_amount = $item["price"] * $item["quantity"];
-					}
-				}
-				
-				$total_amount = $order_obj->get_total();
-				
-				$data = array(
-						$order->ID,
-						$order_obj->get_capture_id(),
-						$order->post_date,
-						$item_name,
-						$item_quantity,
-						$unit_price,
-						$item_amount,
-						$tax,
-						$shipping_amount,
-						$total_amount,
-						$order_obj->get_email_address(),
-						$order_obj->get_username(),
-						$ip,
-						$billing_address,
-						$shipping_address,
-					);
-
-				    $data = apply_filters('wpec_export_order_data', $data, $order_obj);
-
-					fputcsv($fp, $data);
+				fputcsv( $fp, self::get_order_export_row( $order, $order_obj ) );
 			}
 
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the php://output stream used for the CSV export.
 			fclose( $fp );
 			exit;
 		}
+	}
+
+	/**
+	 * The header row of the orders CSV export.
+	 *
+	 * @return array
+	 */
+	public static function get_order_export_headers() {
+		$headers = array(
+			'Order ID',
+			'Transaction ID',
+			'Date',
+			'Item Name',
+			'Variations',
+			'Quantity',
+			'Unit Price',
+			'Item Amount',
+			'Tax',
+			'Shipping',
+			'Total Amount',
+			'Customer Email',
+			'Customer Name',
+			'IP Address',
+			'Billing Address',
+			'Shipping Address',
+		);
+
+		return apply_filters( 'wpec_export_order_headers', $headers );
+	}
+
+	/**
+	 * An order's row in the orders CSV export (in the same order as get_order_export_headers()).
+	 *
+	 * @param \WP_Post                    $order     The order post.
+	 * @param \WP_Express_Checkout\Order $order_obj The order.
+	 *
+	 * @return array
+	 */
+	public static function get_order_export_row( $order, $order_obj ) {
+		$items = $order_obj->get_items();
+		$payer = $order_obj->get_data( 'payer' );
+		$billing_address = ! empty( $payer['address'] ) ? implode( ', ', (array) $payer['address'] ) : '';
+		$shipping_address = $order_obj->get_data("shipping_address");
+		$ip = $order_obj->get_ip_address();
+		$tax = 0;
+		$shipping_amount = 0;
+		$item_name = "";
+		$variations = array();
+		$variations_price = 0;
+		$item_quantity = 1;
+		$unit_price = 0;
+		$item_amount = 0;
+		$total_amount = 0;
+
+		foreach ($items as $item) {
+			if($item["type"]=="tax"){
+				$tax = $item["price"];
+			}
+			else if($item["type"]=="shipping"){
+				$shipping_amount = $item["price"];
+			}
+			else if($item["type"] == WPEC_PRODUCT_POST_TYPE_SLUG){
+				$item_name = $item["name"];
+				$item_quantity = $item["quantity"];
+				$unit_price = $item["price"];
+			}
+			else if($item["type"] == "variation"){
+				// The selected variations, for example "Size - Large".
+				$variations[] = sanitize_text_field( $item["name"] );
+				// A variation is saved as its own order item with its price per item (and the product's quantity).
+				$variations_price += (float) $item["price"];
+			}
+		}
+
+		// The price per item includes the selected variations' prices.
+		$unit_price = Utils::round_price( (float) $unit_price + $variations_price );
+		$item_amount = Utils::round_price( $unit_price * $item_quantity );
+
+		$total_amount = $order_obj->get_total();
+
+		$data = array(
+				$order->ID,
+				$order_obj->get_capture_id(),
+				$order->post_date,
+				$item_name,
+				implode( ' | ', $variations ),
+				$item_quantity,
+				$unit_price,
+				$item_amount,
+				$tax,
+				$shipping_amount,
+				$total_amount,
+				$order_obj->get_email_address(),
+				$order_obj->get_username(),
+				$ip,
+				$billing_address,
+				$shipping_address,
+			);
+
+		return apply_filters( 'wpec_export_order_data', $data, $order_obj );
 	}
 
 	public static function wpec_filter_order_daterange($query){
