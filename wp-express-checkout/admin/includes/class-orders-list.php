@@ -121,13 +121,13 @@ class Orders_List {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- writing to php://output for a one-time CSV export.
 			$fp = fopen( 'php://output', 'w' );
 
-			fputcsv( $fp, self::get_order_export_headers() );
+			fputcsv( $fp, self::get_order_export_headers(), ',', '"', '' );
 
 			// Loop through the orders and add them to the CSV
 			foreach ($orders as $order) {
 				$order_obj = Orders::retrieve($order->ID);
 
-				fputcsv( $fp, self::get_order_export_row( $order, $order_obj ) );
+				fputcsv( $fp, self::get_order_export_row( $order, $order_obj ), ',', '"', '' );
 			}
 
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the php://output stream used for the CSV export.
