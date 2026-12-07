@@ -4,7 +4,7 @@ Donate link: https://wp-express-checkout.com/
 Tags: paypal, stripe, payment, ecommerce, sell
 Requires at least: 6.0
 Tested up to: 7.2
-Stable tag: 2.5.6
+Stable tag: 2.5.7
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -176,14 +176,15 @@ None
 
 == Changelog ==
 
-= WIP =
+= 2.5.7 =
 * Download links now work only for paid orders. Previously, a pending manual checkout order (not yet marked as paid) could show and use its download link on a Thank You page that uses the [wpec_ty_downloads] or [wpec_ty field=download_link] shortcode, and the links of refunded orders kept working. Thanks to Mike Reavey for the responsible disclosure.
 * Added the 'wpec_downloadable_order_statuses' filter to change which order statuses allow downloads (default: paid).
 * WooCommerce integration: the payment button requests now only return the data of the visitor's own order (the order in their WooCommerce session, or the logged-in customer's order).
 * WooCommerce integration: fixed a PHP warning (undefined array key "width") when the classic checkout payment button was shown.
 * Added a Variations column (e.g. size) to the orders CSV export.
 * The 'Unit Price' and 'Item Amount' columns of the orders CSV export now include the price of the selected variations (previously they showed the product's base price only).
-* A php 8.5 deprecation warning issues in exported order csv file was fixed.
+* Fixed a PHP 8.4+ deprecation notice that could corrupt the orders CSV export file.
+
 = 2.5.6 =
 * The order details shown by the [wpec_ty] Thank You page shortcode are now escaped, and the buyer details submitted with the manual and free checkout are sanitized when saved (stored XSS).
 * The order item name is now always the product's name from the product settings, not the name sent with the checkout request.
