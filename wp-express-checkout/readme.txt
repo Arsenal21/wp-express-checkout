@@ -183,7 +183,7 @@ None
 * WooCommerce integration: fixed a PHP warning (undefined array key "width") when the classic checkout payment button was shown.
 * Added a Variations column (e.g. size) to the orders CSV export.
 * The 'Unit Price' and 'Item Amount' columns of the orders CSV export now include the price of the selected variations (previously they showed the product's base price only).
-
+* A php 8.5 deprecation warning issues in exported order csv file was fixed.
 = 2.5.6 =
 * The order details shown by the [wpec_ty] Thank You page shortcode are now escaped, and the buyer details submitted with the manual and free checkout are sanitized when saved (stored XSS).
 * The order item name is now always the product's name from the product settings, not the name sent with the checkout request.
