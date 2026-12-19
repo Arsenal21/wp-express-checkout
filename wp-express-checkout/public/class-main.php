@@ -436,6 +436,8 @@ class Main {
 			'stripe_live_secret_key'      => '',
 			'stripe_test_publishable_key'    => '',
 			'stripe_test_secret_key'   => '',
+			'stripe_live_webhook_secret' => '',
+			'stripe_test_webhook_secret' => '',
 			'stripe_btn_text'            => 'Stripe Checkout',
 			'stripe_btn_shape'            => 'rect',
 			'stripe_btn_height'           => 'medium', /* use a default height of medium for best results */

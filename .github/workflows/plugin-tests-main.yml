@@ -178,8 +178,9 @@ jobs:
           echo "E2E_IDS=$ids" >> "$GITHUB_ENV"
 
       - name: Start the web server
+        # Several workers, so the test of the return from Stripe and the Stripe webhook at the same moment runs them in parallel.
         run: |
-          php -S 127.0.0.1:8080 -t "$E2E_WP_PATH" > /tmp/php-server.log 2>&1 &
+          PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t "$E2E_WP_PATH" > /tmp/php-server.log 2>&1 &
           sleep 2
           curl --silent --fail --output /dev/null "$E2E_URL/" && echo "The test site is running."
 

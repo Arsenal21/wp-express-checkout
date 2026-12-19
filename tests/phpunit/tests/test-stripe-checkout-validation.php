@@ -441,4 +441,45 @@ class Test_Stripe_Checkout_Validation extends WPEC_Ajax_Test_Case {
 
 		$this->assertErrorResponse( $result );
 	}
+
+	// ---- The session metadata (used by the Stripe webhook when the session's transient is gone) ----
+
+	public function test_the_session_metadata_has_the_product_the_price_the_coupon_and_the_variations() {
+		$product_id = WPEC_Test_Factory::create_product( '10.00' );
+		WPEC_Test_Factory::add_variations( $product_id, array( 'Size' => array( 'Small' => 0, 'Large' => 5 ) ) );
+		WPEC_Test_Factory::create_coupon( 'TENOFF', 10, 'perc' );
+		//The product's page saves its price data (the transient the price in the metadata comes from).
+		do_shortcode( '[wp_express_checkout product_id="' . $product_id . '"]' );
+
+		$this->assert_accepted(
+			WPEC_Test_Factory::frontend_data(
+				$product_id,
+				array(
+					'quantity'   => 2,
+					'variations' => array( 1 ),
+					'coupon'     => array( 'code' => 'TENOFF', 'discount' => '10', 'discountType' => 'perc' ),
+				)
+			)
+		);
+		$metadata = $this->stripe_session_opts['metadata'];
+
+		$this->assertEquals( $product_id, $metadata['wpec_product_id'] );
+		$this->assertSame( site_url(), $metadata['wpec_site'] );
+		//The product price: the order adds the variation and the coupon as their own lines, like with the transient.
+		$this->assertEquals( 10, $metadata['wpec_price'] );
+		$this->assertSame( 'TENOFF', $metadata['wpec_coupon_code'] );
+		$this->assertSame( array( 1 ), json_decode( $metadata['wpec_variations'], true ) );
+	}
+
+	public function test_the_session_metadata_of_a_donation_has_the_amount_the_buyer_chose() {
+		$product_id = WPEC_Test_Factory::create_donation_product( 5 );
+		do_shortcode( '[wp_express_checkout product_id="' . $product_id . '"]' );
+
+		$this->assert_accepted( WPEC_Test_Factory::frontend_data( $product_id, array( 'amount' => 25 ) ) );
+		$metadata = $this->stripe_session_opts['metadata'];
+
+		$this->assertEquals( 25, $metadata['wpec_price'] );
+		$this->assertArrayNotHasKey( 'wpec_coupon_code', $metadata );
+		$this->assertArrayNotHasKey( 'wpec_variations', $metadata );
+	}
 }

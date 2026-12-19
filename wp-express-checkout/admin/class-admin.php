@@ -5,6 +5,7 @@ namespace WP_Express_Checkout\Admin;
 use WP_Express_Checkout\Main;
 use WP_Express_Checkout\Products;
 use WP_Express_Checkout\Orders;
+use WP_Express_Checkout\Payment_Processor_Stripe;
 use WP_Express_Checkout\Utils;
 use WP_Express_Checkout\Utils_Kses;
 
@@ -622,6 +623,28 @@ class Admin {
 				'type'  => 'text',
 				'class' => 'wpec_input_width_three_fourth',
 				'desc'  => __( 'Enter your Stripe Secret Key for test mode.', 'wp-express-checkout' ),
+			)
+		);
+		$webhook_desc = sprintf(
+			/* translators: 1: the webhook endpoint URL, 2: the event names. */
+			__( 'Optional. In the Stripe Dashboard (Developers > Webhooks), add the endpoint %1$s with the events %2$s, then paste its signing secret (whsec_...) here. The webhook creates the order when the buyer pays but doesn\'t come back to the site, and for delayed payment methods such as SEPA Direct Debit. Leave it empty to keep it off.', 'wp-express-checkout' ),
+			'<code>' . esc_html( Payment_Processor_Stripe::get_webhook_url() ) . '</code>',
+			'<code>' . implode( '</code>, <code>', Payment_Processor_Stripe::WEBHOOK_EVENTS ) . '</code>'
+		);
+		add_settings_field( 'stripe_live_webhook_secret', __( 'Live Webhook Signing Secret', 'wp-express-checkout' ), array( $this, 'settings_field_callback' ), 'wpec-stripe-api-credentials', 'wpec-stripe-credentials-section',
+			array(
+				'field' => 'stripe_live_webhook_secret',
+				'type'  => 'text',
+				'class' => 'wpec_input_width_three_fourth',
+				'desc'  => $webhook_desc,
+			)
+		);
+		add_settings_field( 'stripe_test_webhook_secret', __( 'Test Webhook Signing Secret', 'wp-express-checkout' ), array( $this, 'settings_field_callback' ), 'wpec-stripe-api-credentials', 'wpec-stripe-credentials-section',
+			array(
+				'field' => 'stripe_test_webhook_secret',
+				'type'  => 'text',
+				'class' => 'wpec_input_width_three_fourth',
+				'desc'  => $webhook_desc,
 			)
 		);
 
