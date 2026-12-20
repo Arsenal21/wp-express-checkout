@@ -444,7 +444,24 @@ class Test_Stripe_Checkout_Validation extends WPEC_Ajax_Test_Case {
 
 	// ---- The session metadata (used by the Stripe webhook when the session's transient is gone) ----
 
+	public function test_without_the_webhook_the_session_has_no_metadata() {
+		//The webhook is off (no signing secret): the checkout session request is the same as before the webhook.
+		$product_id = WPEC_Test_Factory::create_product( '10.00' );
+		WPEC_Test_Factory::create_coupon( 'TENOFF', 10, 'perc' );
+		do_shortcode( '[wp_express_checkout product_id="' . $product_id . '"]' );
+
+		$this->assert_accepted(
+			WPEC_Test_Factory::frontend_data(
+				$product_id,
+				array( 'coupon' => array( 'code' => 'TENOFF', 'discount' => '10', 'discountType' => 'perc' ) )
+			)
+		);
+
+		$this->assertSame( array(), $this->stripe_session_opts['metadata'] );
+	}
+
 	public function test_the_session_metadata_has_the_product_the_price_the_coupon_and_the_variations() {
+		WPEC_Test_Factory::update_settings( array( 'stripe_test_webhook_secret' => 'whsec_test' ) );
 		$product_id = WPEC_Test_Factory::create_product( '10.00' );
 		WPEC_Test_Factory::add_variations( $product_id, array( 'Size' => array( 'Small' => 0, 'Large' => 5 ) ) );
 		WPEC_Test_Factory::create_coupon( 'TENOFF', 10, 'perc' );
@@ -472,6 +489,7 @@ class Test_Stripe_Checkout_Validation extends WPEC_Ajax_Test_Case {
 	}
 
 	public function test_the_session_metadata_of_a_donation_has_the_amount_the_buyer_chose() {
+		WPEC_Test_Factory::update_settings( array( 'stripe_test_webhook_secret' => 'whsec_test' ) );
 		$product_id = WPEC_Test_Factory::create_donation_product( 5 );
 		do_shortcode( '[wp_express_checkout product_id="' . $product_id . '"]' );
 
@@ -481,5 +499,23 @@ class Test_Stripe_Checkout_Validation extends WPEC_Ajax_Test_Case {
 		$this->assertEquals( 25, $metadata['wpec_price'] );
 		$this->assertArrayNotHasKey( 'wpec_coupon_code', $metadata );
 		$this->assertArrayNotHasKey( 'wpec_variations', $metadata );
+	}
+
+	public function test_a_metadata_value_over_the_stripe_limit_is_left_out() {
+		//Stripe rejects a metadata value over 500 characters, and with it the whole checkout session.
+		$product_id = WPEC_Test_Factory::create_product( '10.00' );
+		$product    = \WP_Express_Checkout\Products::retrieve( $product_id );
+		$trans      = array( 'price' => '10.00' );
+
+		$metadata = \WP_Express_Checkout\Payment_Processor_Stripe::get_checkout_session_metadata( $product, $trans, array( 'couponCode' => str_repeat( 'A', 501 ) ) );
+		$this->assertArrayNotHasKey( 'wpec_coupon_code', $metadata, 'A value of 501 characters is left out.' );
+		$this->assertSame( (string) $product_id, $metadata['wpec_product_id'], 'The other values are still sent.' );
+		$this->assertSame( '10.00', $metadata['wpec_price'] );
+
+		$metadata = \WP_Express_Checkout\Payment_Processor_Stripe::get_checkout_session_metadata( $product, $trans, array( 'couponCode' => str_repeat( 'Ä', 500 ) ) );
+		$this->assertSame( str_repeat( 'Ä', 500 ), $metadata['wpec_coupon_code'], 'A value of 500 characters is sent (characters, not bytes).' );
+		foreach ( $metadata as $value ) {
+			$this->assertIsString( $value );
+		}
 	}
 }

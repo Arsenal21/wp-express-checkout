@@ -137,19 +137,10 @@ class Stripe_Payment_Button_Ajax_Handler {
 			$line_items[] = $line_item;
 
 			// Add necessary metadata here
-			// The webhook uses it when the checkout session's transient is gone (see Payment_Processor_Stripe::process_stripe_webhook()).
-			$metadata = array(
-				'wpec_product_id' => $product_id,
-				'wpec_site'       => site_url(),
-			);
-			if ( is_array( $sc_data_transient ) && isset( $sc_data_transient['price'] ) ) {
-				$metadata['wpec_price'] = Payment_Processor_Stripe::get_order_item_price( $product, $sc_data_transient, $wpec_data );
-			}
-			if ( ! empty( $wpec_data['couponCode'] ) ) {
-				$metadata['wpec_coupon_code'] = $wpec_data['couponCode'];
-			}
-			if ( ! empty( $wpec_data['variations']['applied'] ) ) {
-				$metadata['wpec_variations'] = wp_json_encode( $wpec_data['variations']['applied'] );
+			$metadata = array();
+			if ( Payment_Processor_Stripe::is_webhook_enabled() ) {
+				// The webhook uses it when the checkout session's transient is gone (see Payment_Processor_Stripe::process_stripe_webhook()).
+				$metadata = Payment_Processor_Stripe::get_checkout_session_metadata( $product, $sc_data_transient, $wpec_data );
 			}
 
 			$opts = array(

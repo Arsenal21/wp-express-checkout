@@ -470,9 +470,10 @@ function stripe_session_lock_name( $session_id ) {
 	return 'wpec_stripe_session_lock_' . md5( $session_id );
 }
 
+/** The lock's value is the time it was taken and its owner's token ("time:token"). */
 function set_stripe_session_lock( $session_id, $time ) {
 	global $prefix;
-	db_write( "INSERT INTO {$prefix}options (option_name, option_value, autoload) VALUES (?, ?, 'no')", 'ss', array( stripe_session_lock_name( $session_id ), (string) $time ) );
+	db_write( "INSERT INTO {$prefix}options (option_name, option_value, autoload) VALUES (?, ?, 'no')", 'ss', array( stripe_session_lock_name( $session_id ), $time . ':e2eotherrequest00000' ) );
 }
 
 /** A new paid checkout session for the basic product (the buyer has paid and not come back yet). */
@@ -702,6 +703,7 @@ $session  = paid_stripe_session();
 $before   = order_ids();
 $response = stripe_webhook( 'checkout.session.completed', $session );
 check( 'Stripe webhook: without a signing secret in the settings, a webhook request creates no order', 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+check( 'Stripe webhook: without a signing secret, the checkout session has no metadata (the request is the same as before the webhook)', empty( fakes()['sessions'][ $session ]['metadata'] ), json_encode( fakes()['sessions'][ $session ]['metadata'] ) );
 $response = stripe_return( $session );
 check_paid_order( 'Stripe without the webhook', $before, $response['location'], array( 'status' => 'paid', 'total' => '10.00', 'gateway' => 'stripe' ) );
 
@@ -823,9 +825,12 @@ $response = stripe_webhook( 'checkout.session.completed', $session );
 check( 'Stripe webhook: while another request holds the lock, the webhook gets HTTP 409 (Stripe sends it again) and creates no order', 409 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
 $response = stripe_return( $session );
 check( 'Stripe webhook: ... and the return says the payment is being processed and creates no order', 200 === $response['status'] && contains( $response['body'], 'being processed' ) && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
-db_write( "UPDATE {$prefix}options SET option_value = ? WHERE option_name = ?", 'ss', array( (string) ( time() - 600 ), stripe_session_lock_name( $session ) ) );
+db_write( "UPDATE {$prefix}options SET option_value = ? WHERE option_name = ?", 'ss', array( ( time() - 590 ) . ':e2eotherrequest00000', stripe_session_lock_name( $session ) ) );
 $response = stripe_webhook( 'checkout.session.completed', $session );
-check( 'Stripe webhook: a lock left by a request that ended (older than 2 minutes) is taken over and the order is created', 200 === $response['status'] && 1 === count( new_order_ids( $before ) ), response_text( $response ) );
+check( 'Stripe webhook: a lock younger than 10 minutes is kept (the other request may still be running): HTTP 409, no order', 409 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+db_write( "UPDATE {$prefix}options SET option_value = ? WHERE option_name = ?", 'ss', array( ( time() - 601 ) . ':e2eotherrequest00000', stripe_session_lock_name( $session ) ) );
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: a lock left by a request that ended (older than 10 minutes) is taken over and the order is created', 200 === $response['status'] && 1 === count( new_order_ids( $before ) ), response_text( $response ) );
 check( 'Stripe webhook: the lock is released at the end of the request', null === option_value( stripe_session_lock_name( $session ) ) );
 
 set_plugin_setting( 'stripe_test_webhook_secret', '' );

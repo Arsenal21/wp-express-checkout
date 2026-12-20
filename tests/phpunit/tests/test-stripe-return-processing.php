@@ -63,24 +63,66 @@ class Test_Stripe_Return_Processing extends WP_UnitTestCase {
 	public function test_only_one_request_gets_the_lock_of_a_session() {
 		$processor = \WP_Express_Checkout\Payment_Processor_Stripe::class;
 
-		$this->assertTrue( $processor::lock_checkout_session( 'cs_test_lock_1' ) );
+		$lock_1 = $processor::lock_checkout_session( 'cs_test_lock_1' );
+		$this->assertIsString( $lock_1 );
 		$this->assertFalse( $processor::lock_checkout_session( 'cs_test_lock_1' ), 'A second lock of the same session.' );
 		$this->assertTrue( $processor::is_checkout_session_locked( 'cs_test_lock_1' ) );
-		$this->assertTrue( $processor::lock_checkout_session( 'cs_test_lock_2' ), 'Another session has its own lock.' );
+		$this->assertIsString( $processor::lock_checkout_session( 'cs_test_lock_2' ), 'Another session has its own lock.' );
 
-		$processor::unlock_checkout_session( 'cs_test_lock_1' );
+		$processor::unlock_checkout_session( 'cs_test_lock_1', $lock_1 );
 		$this->assertFalse( $processor::is_checkout_session_locked( 'cs_test_lock_1' ) );
-		$this->assertTrue( $processor::lock_checkout_session( 'cs_test_lock_1' ), 'The lock can be taken again after it is released.' );
+		$this->assertIsString( $processor::lock_checkout_session( 'cs_test_lock_1' ), 'The lock can be taken again after it is released.' );
+	}
+
+	public function test_each_lock_has_its_own_token() {
+		$processor = \WP_Express_Checkout\Payment_Processor_Stripe::class;
+
+		$lock_1 = $processor::lock_checkout_session( 'cs_test_lock_5' );
+		$processor::unlock_checkout_session( 'cs_test_lock_5', $lock_1 );
+		$lock_2 = $processor::lock_checkout_session( 'cs_test_lock_5' );
+
+		$this->assertMatchesRegularExpression( '/^\d+:[A-Za-z0-9]{20}$/', $lock_2 );
+		$this->assertNotSame( $lock_1, $lock_2 );
+		$this->assertSame( $lock_2, $this->lock_value( 'cs_test_lock_5' ) );
 	}
 
 	public function test_a_lock_left_by_a_request_that_ended_is_taken_over() {
-		global $wpdb;
 		$processor = \WP_Express_Checkout\Payment_Processor_Stripe::class;
-		$this->assertTrue( $processor::lock_checkout_session( 'cs_test_lock_3' ) );
-		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s", (string) ( time() - 600 ), 'wpec_stripe_session_lock_' . md5( 'cs_test_lock_3' ) ) );
+		$this->assertIsString( $processor::lock_checkout_session( 'cs_test_lock_3' ) );
+		$this->set_lock_value( 'cs_test_lock_3', ( time() - 601 ) . ':oldownertoken0000000' );
 
 		$this->assertFalse( $processor::is_checkout_session_locked( 'cs_test_lock_3' ) );
-		$this->assertTrue( $processor::lock_checkout_session( 'cs_test_lock_3' ) );
+		$this->assertIsString( $processor::lock_checkout_session( 'cs_test_lock_3' ) );
+	}
+
+	public function test_a_lock_younger_than_ten_minutes_is_not_taken_over() {
+		$processor = \WP_Express_Checkout\Payment_Processor_Stripe::class;
+		$this->assertSame( 600, $processor::SESSION_LOCK_TIMEOUT );
+		$this->assertIsString( $processor::lock_checkout_session( 'cs_test_lock_6' ) );
+		$this->set_lock_value( 'cs_test_lock_6', ( time() - 590 ) . ':slowownertoken000000' );
+
+		$this->assertTrue( $processor::is_checkout_session_locked( 'cs_test_lock_6' ) );
+		$this->assertFalse( $processor::lock_checkout_session( 'cs_test_lock_6' ), 'A request that is still running keeps its lock.' );
+	}
+
+	public function test_the_old_owner_releasing_leaves_the_new_owners_lock_in_place() {
+		//A request that outlived the timeout and ends after another request took its lock over.
+		$processor = \WP_Express_Checkout\Payment_Processor_Stripe::class;
+		$old_lock  = $processor::lock_checkout_session( 'cs_test_lock_7' );
+		$this->assertIsString( $old_lock );
+		$old_lock = ( time() - 601 ) . ':' . explode( ':', $old_lock )[1];
+		$this->set_lock_value( 'cs_test_lock_7', $old_lock );
+		$new_lock = $processor::lock_checkout_session( 'cs_test_lock_7' );
+		$this->assertIsString( $new_lock, 'The new owner took the lock over.' );
+
+		$processor::unlock_checkout_session( 'cs_test_lock_7', $old_lock );
+
+		$this->assertSame( $new_lock, $this->lock_value( 'cs_test_lock_7' ), "The new owner's lock is still there." );
+		$this->assertTrue( $processor::is_checkout_session_locked( 'cs_test_lock_7' ) );
+		$this->assertFalse( $processor::lock_checkout_session( 'cs_test_lock_7' ) );
+
+		$processor::unlock_checkout_session( 'cs_test_lock_7', $new_lock );
+		$this->assertNull( $this->lock_value( 'cs_test_lock_7' ), 'The new owner releases it.' );
 	}
 
 	public function test_waiting_for_the_order_of_a_session_ends_when_the_lock_is_released() {
@@ -91,5 +133,19 @@ class Test_Stripe_Return_Processing extends WP_UnitTestCase {
 		$started = microtime( true );
 		$this->assertSame( 0, $processor::wait_for_checkout_session_order( 'cs_test_no_order', 5 ) );
 		$this->assertLessThan( 1, microtime( true ) - $started, 'No lock, so it stops after the first check.' );
+	}
+
+	private function lock_option_name( $session_id ) {
+		return 'wpec_stripe_session_lock_' . md5( $session_id );
+	}
+
+	private function lock_value( $session_id ) {
+		global $wpdb;
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $this->lock_option_name( $session_id ) ) );
+	}
+
+	private function set_lock_value( $session_id, $value ) {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s", $value, $this->lock_option_name( $session_id ) ) );
 	}
 }

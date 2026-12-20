@@ -31,7 +31,17 @@ class Payment_Processor_Stripe {
 	/**
 	 * A session lock older than this (seconds) is left by a request that ended without releasing it, and can be taken over.
 	 */
-	const SESSION_LOCK_TIMEOUT = 120;
+	const SESSION_LOCK_TIMEOUT = 600;
+
+	/**
+	 * The time a session lock was taken, from its value ("time:token").
+	 */
+	const LOCK_TIME_SQL = "CAST(SUBSTRING_INDEX(option_value, ':', 1) AS UNSIGNED)";
+
+	/**
+	 * Stripe's limit for a metadata value (characters). A longer value would make the checkout session request fail.
+	 */
+	const METADATA_VALUE_MAX_LENGTH = 500;
 
 	public function __construct() {
 		add_action( 'init', array( $this, 'process_stripe_payment' ), 999 ); // Lower priority is important
@@ -247,6 +257,36 @@ class Payment_Processor_Stripe {
 		header( 'Content-Type: text/plain; charset=utf-8' );
 		echo esc_html( $message );
 		exit;
+	}
+
+	/**
+	 * The checkout session metadata the webhook needs when the session's transient is gone. Only sent while the webhook is on.
+	 * A value over Stripe's limit is left out (and logged), so it never makes the checkout session request fail;
+	 * without the product ID or the price, the webhook ignores the session and the return from Stripe creates the order as before.
+	 */
+	public static function get_checkout_session_metadata( $product, $trans, $data ) {
+		$metadata = array(
+			'wpec_product_id' => (string) $product->get_id(),
+			'wpec_site'       => site_url(),
+		);
+		if ( is_array( $trans ) && isset( $trans['price'] ) ) {
+			$metadata['wpec_price'] = (string) self::get_order_item_price( $product, $trans, $data );
+		}
+		if ( ! empty( $data['couponCode'] ) ) {
+			$metadata['wpec_coupon_code'] = (string) $data['couponCode'];
+		}
+		if ( ! empty( $data['variations']['applied'] ) ) {
+			$metadata['wpec_variations'] = wp_json_encode( $data['variations']['applied'] );
+		}
+
+		foreach ( $metadata as $key => $value ) {
+			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
+			if ( $length > self::METADATA_VALUE_MAX_LENGTH ) {
+				Logger::log( 'Stripe: the checkout session metadata ' . $key . ' is left out, its value is ' . $length . ' characters (Stripe allows ' . self::METADATA_VALUE_MAX_LENGTH . ').', false );
+				unset( $metadata[ $key ] );
+			}
+		}
+		return $metadata;
 	}
 
 	public function process_checkout_session_and_create_order( $session_id ) {
@@ -552,32 +592,45 @@ class Payment_Processor_Stripe {
 	/**
 	 * Takes the lock for a checkout session, so the return from Stripe and the webhook don't both create an order for it.
 	 * The lock is a row in the options table: inserting it is atomic (the option name is a unique key), so only one request gets it.
-	 * It is released at the end of the request.
+	 * Its value is the time it was taken and a token of its owner ("time:token"); it is released at the end of the request,
+	 * only if it still has the owner's value.
 	 *
-	 * @return bool False if another request holds the lock.
+	 * @return string|false The lock's value (the owner's token), or false if another request holds the lock.
 	 */
 	public static function lock_checkout_session( $session_id ) {
 		global $wpdb;
 		$name = self::get_checkout_session_lock_name( $session_id );
 
 		// A lock left by a request that ended without releasing it.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value < %d", $name, time() - self::SESSION_LOCK_TIMEOUT ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND " . self::LOCK_TIME_SQL . ' < %d', $name, time() - self::SESSION_LOCK_TIMEOUT ) );
 
-		$locked = 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, (string) time() ) );
-		if ( $locked ) {
-			register_shutdown_function( array( __CLASS__, 'unlock_checkout_session' ), $session_id );
+		$value  = time() . ':' . wp_generate_password( 20, false );
+		$locked = 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $value ) );
+		if ( ! $locked ) {
+			return false;
 		}
-		return $locked;
+		register_shutdown_function( array( __CLASS__, 'unlock_checkout_session' ), $session_id, $value );
+		return $value;
 	}
 
-	public static function unlock_checkout_session( $session_id ) {
+	/**
+	 * Releases a checkout session's lock, only if it still has the value its owner got from lock_checkout_session():
+	 * a request that outlived the timeout doesn't delete the lock another request took over.
+	 */
+	public static function unlock_checkout_session( $session_id, $lock_value ) {
 		global $wpdb;
-		$wpdb->delete( $wpdb->options, array( 'option_name' => self::get_checkout_session_lock_name( $session_id ) ) );
+		$wpdb->delete(
+			$wpdb->options,
+			array(
+				'option_name'  => self::get_checkout_session_lock_name( $session_id ),
+				'option_value' => (string) $lock_value,
+			)
+		);
 	}
 
 	public static function is_checkout_session_locked( $session_id ) {
 		global $wpdb;
-		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s AND option_value >= %d", self::get_checkout_session_lock_name( $session_id ), time() - self::SESSION_LOCK_TIMEOUT ) );
+		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s AND " . self::LOCK_TIME_SQL . ' >= %d', self::get_checkout_session_lock_name( $session_id ), time() - self::SESSION_LOCK_TIMEOUT ) );
 	}
 
 	private static function get_checkout_session_lock_name( $session_id ) {
