@@ -176,6 +176,9 @@ None
 
 == Changelog ==
 
+= WIP =
+* Added an optional Stripe webhook, so orders are still created when the buyer doesn't return to the site after paying. It also supports delayed payment methods such as SEPA Direct Debit. To turn it on, add the webhook signing secret in the Stripe settings.
+
 = 2.5.7 =
 * Download links now work only for paid orders. Previously, a pending manual checkout order (not yet marked as paid) could show and use its download link on a Thank You page that uses the [wpec_ty_downloads] or [wpec_ty field=download_link] shortcode, and the links of refunded orders kept working. Thanks to Mike Reavey for the responsible disclosure.
 * Added the 'wpec_downloadable_order_statuses' filter to change which order statuses allow downloads (default: paid).
