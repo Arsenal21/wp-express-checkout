@@ -138,6 +138,10 @@ class Stripe_Payment_Button_Ajax_Handler {
 
 			// Add necessary metadata here
 			$metadata = array();
+			if ( Payment_Processor_Stripe::is_webhook_enabled() ) {
+				// The webhook uses it when the checkout session's transient is gone (see Payment_Processor_Stripe::process_stripe_webhook()).
+				$metadata = Payment_Processor_Stripe::get_checkout_session_metadata( $product, $sc_data_transient, $wpec_data );
+			}
 
 			$opts = array(
 				'client_reference_id'        => $client_reference_id,

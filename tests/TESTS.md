@@ -71,6 +71,23 @@ The tests read the nonces and the JS data from the product page and build the re
 - Rejected before Stripe is called: a donation below the minimum, a lower unit price, another currency in the charged data (fixed in 2.5.5), a wrong nonce.
 - Returning from an unpaid session, and with an unknown session ID, shows an error and creates no order.
 
+**Stripe webhook** (`/?wpec_stripe_webhook=1`; the runner sends the events signed with a test signing secret, like Stripe signs them)
+- Without a signing secret in the settings, a webhook request creates no order, the checkout session has no metadata and the return
+  works as before.
+- The buyer pays and doesn't come back: `checkout.session.completed` creates the paid order (session ID, charge ID, coupon redeemed, emails);
+  the same event again creates no other order; the buyer who comes back later goes to that order's Thank You page (no other order, no emails).
+- The buyer comes back first: the event after the return creates no other order.
+- A delayed payment method (SEPA Direct Debit): the return from the unpaid session says the payment is being processed (HTTP 200, no order),
+  `checkout.session.completed` for it creates no order, `checkout.session.async_payment_succeeded` creates the paid order.
+- The session's transient is gone: the order is created from the session metadata (product ID, price, coupon, variations) and has the
+  same lines and total; the checkout session request saves the product ID in the metadata.
+- Rejected or ignored: a wrong signature and no signature (HTTP 400), another event type, a session of another site on the same Stripe account.
+- The return and the webhook at the same moment, 5 times: one order each time, the buyer goes to its Thank You page and the webhook gets
+  HTTP 200 (the web server runs 4 workers, `PHP_CLI_SERVER_WORKERS`, so the two requests run in parallel).
+- The lock per session: while another request holds it, the webhook gets HTTP 409 (Stripe sends the event again later) and the return
+  says the payment is being processed, no order; a lock younger than 10 minutes is kept, an older one is taken over; the lock is released
+  at the end of the request.
+
 **PayPal** (create order, then capture)
 - 3 items: the order sent to PayPal is $30.00; the capture creates a paid order with the PayPal order and capture IDs; the buyer and seller
   emails (the buyer email's merge tags are replaced); the Thank You page shows the order. Capturing the same order again fails and creates no order.
@@ -116,6 +133,9 @@ The request is stopped right before the Stripe API call, and the test checks the
   a donation in another currency.
 - A coupon that doesn't apply doesn't lower the price: a coupon only for another product, an expired coupon, a made-up code.
 - A wrong nonce is rejected before anything else.
+- The session metadata (for the Stripe webhook when the session's transient is gone): none while the webhook is off; with the webhook on,
+  the product ID, the site URL, the product price (for a donation, the amount the buyer chose), the coupon code and the variations.
+  A value over Stripe's limit of 500 characters is left out (500 characters, counted as characters, are sent).
 
 **PayPal create order request** (test-paypal-create-order-validation.php, `wpec_pp_create_order`)
 The request is stopped right after the validation passed (before the PayPal API call).
@@ -136,9 +156,13 @@ The tests pass a capture response like PayPal's.
   items than ordered, with a made-up coupon, a donation below the minimum, another currency, a capture that isn't completed, more items than
   in stock (the stock doesn't change), a product whose price data wasn't saved (the product wasn't shown).
 
-**Stripe return** (test-stripe-return-processing.php, `Payment_Processor_Stripe::check_if_checkout_session_processed()`)
+**Stripe return and webhook** (test-stripe-return-processing.php, `Payment_Processor_Stripe`)
 - A session with an order (the session ID saved as the order's resource ID) is processed, so opening the return URL again doesn't create
   another order (fixed after 2.5.5); a session without an order isn't; an order with the session ID as the capture ID is found too.
+- The order ID of a session is found. The Stripe webhook is off until the signing secret of the current mode (test or live) is set.
+- The lock per checkout session: only one request gets it, another session has its own lock, it can be taken again after it is released,
+  each lock has its owner's token; a lock older than 10 minutes is taken over, a younger one isn't; the old owner's release leaves the new
+  owner's lock in place; waiting for a session's order ends at once when no request holds the lock.
 
 **Orders, order tags and emails** (test-orders-and-emails.php)
 - A new order is an incomplete "Transaction" with the buyer's IP address; the total is the sum of the items and never negative;

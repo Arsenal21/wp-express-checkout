@@ -6,6 +6,7 @@
  * - Stripe: the Stripe PHP SDK (lib/stripe) gets a custom HTTP client (\Stripe\ApiRequestor::setHttpClient()).
  *   It answers the checkout session (create, retrieve with the expanded PaymentIntent and line items) and tax rate requests.
  *   There is no browser, so a checkout session is paid as soon as it is created; the runner changes a session's state directly.
+ *   The runner sends the Stripe webhook events itself (signed with the test signing secret), with the session as this fake has it.
  * - PayPal: the PayPal SDK (vendor/paypal) makes its requests with the PayPalHttp\Curl class. This file declares that class
  *   before the plugin's autoloader would load it (must-use plugins load before plugins), so the SDK uses this one. It answers
  *   the access token, create order and capture order requests. A capture is completed for the amount of the created order.
@@ -220,7 +221,7 @@ namespace {
 						'country'     => 'US',
 					),
 				),
-				'metadata'            => new stdClass(),
+				'metadata'            => ! empty( $params['metadata'] ) ? $params['metadata'] : new stdClass(),
 				'e2e_line_items'      => $params['line_items'],
 			);
 
@@ -271,12 +272,13 @@ namespace {
 		}
 		\Stripe\ApiRequestor::setHttpClient( new WPEC_E2E_Fake_Stripe_Http_Client() );
 	}
-	//Only for the requests that use Stripe: the checkout session request and the return from Stripe (the plugin processes it on 'init' priority 999).
+	//Only for the requests that use Stripe: the checkout session request, the return from Stripe and the Stripe webhook
+	//(the plugin processes the last two on 'init' priority 999).
 	add_action(
 		'init',
 		function () {
 			$action = isset( $_REQUEST['action'] ) ? $_REQUEST['action'] : '';
-			if ( 'wpec_stripe_create_checkout_session' === $action || isset( $_REQUEST['wpec_process_stripe_ipn'] ) ) {
+			if ( 'wpec_stripe_create_checkout_session' === $action || isset( $_REQUEST['wpec_process_stripe_ipn'] ) || isset( $_GET['wpec_stripe_webhook'] ) ) {
 				wpec_e2e_install_stripe_client();
 			}
 		},

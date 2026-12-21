@@ -31,6 +31,9 @@ if ( ! is_array( $ids ) ) {
 //Known issues that aren't fixed (see "Known issues" in tests/TESTS.md). Their checks still run, but don't fail the tests:
 //the output shows "KNOWN ISSUE (still happens)" or "KNOWN ISSUE NOW PASSES". The commit that fixes one removes it from this list,
 //so its check becomes a normal check.
+//The webhook signing secret the tests set in the plugin settings, and sign the webhook requests with.
+const E2E_WEBHOOK_SECRET = 'whsec_e2e_test_signing_secret';
+
 const KNOWN_ISSUES = array(
 	'coupons-turned-off'            => 'Coupons turned off (in the settings, or for the product) are not checked on the server: the coupon check request accepts a valid code.',
 );
@@ -73,11 +76,12 @@ function section( $title ) {
 }
 
 /**
- * Sends a request (redirects are not followed).
+ * A curl handle for a request (redirects are not followed). The Location header goes to $location.
  *
- * @return array The HTTP status code, the body and the Location header.
+ * @param array|string|null $fields  The POST fields, or the raw request body.
+ * @param array             $headers More request headers.
  */
-function http_request( $method, $endpoint, $fields = null ) {
+function http_handle( $method, $endpoint, $fields, $headers, &$location ) {
 	global $url;
 	$location = '';
 	$curl     = curl_init( 0 === strpos( $endpoint, 'http' ) ? $endpoint : $url . $endpoint );
@@ -89,6 +93,7 @@ function http_request( $method, $endpoint, $fields = null ) {
 			CURLOPT_FOLLOWLOCATION => false,
 			CURLOPT_TIMEOUT        => 60,
 			CURLOPT_USERAGENT      => 'WPEC-E2E-Tests/1.0',
+			CURLOPT_HTTPHEADER     => $headers,
 			CURLOPT_HEADERFUNCTION => function ( $curl, $header ) use ( &$location ) {
 				if ( 0 === stripos( $header, 'Location:' ) ) {
 					$location = trim( substr( $header, 9 ) );
@@ -98,16 +103,60 @@ function http_request( $method, $endpoint, $fields = null ) {
 		)
 	);
 	if ( null !== $fields ) {
-		curl_setopt( $curl, CURLOPT_POSTFIELDS, http_build_query( $fields ) );
+		curl_setopt( $curl, CURLOPT_POSTFIELDS, is_array( $fields ) ? http_build_query( $fields ) : $fields );
 	}
-	$body   = (string) curl_exec( $curl );
-	$status = (int) curl_getinfo( $curl, CURLINFO_HTTP_CODE );
+	return $curl;
+}
+
+/**
+ * Sends a request (redirects are not followed).
+ *
+ * @return array The HTTP status code, the body and the Location header.
+ */
+function http_request( $method, $endpoint, $fields = null, $headers = array() ) {
+	$location = '';
+	$curl     = http_handle( $method, $endpoint, $fields, $headers, $location );
+	$body     = (string) curl_exec( $curl );
+	$status   = (int) curl_getinfo( $curl, CURLINFO_HTTP_CODE );
 	unset( $curl );
 	return array(
 		'status'   => $status,
 		'body'     => $body,
 		'location' => $location,
 	);
+}
+
+/**
+ * Sends requests at the same moment (the test site's web server runs several workers, see the workflow).
+ *
+ * @param array $requests Each one: method, endpoint, fields, headers.
+ * @return array The responses, like http_request() returns them.
+ */
+function http_requests_together( $requests ) {
+	$multi     = curl_multi_init();
+	$handles   = array();
+	$locations = array_fill( 0, count( $requests ), '' );
+	foreach ( $requests as $i => $request ) {
+		$handles[ $i ] = http_handle( $request[0], $request[1], $request[2], $request[3], $locations[ $i ] );
+		curl_multi_add_handle( $multi, $handles[ $i ] );
+	}
+	do {
+		$status = curl_multi_exec( $multi, $running );
+		if ( $running ) {
+			curl_multi_select( $multi );
+		}
+	} while ( $running && CURLM_OK === $status );
+	$responses = array();
+	foreach ( $handles as $i => $handle ) {
+		$responses[ $i ] = array(
+			'status'   => (int) curl_getinfo( $handle, CURLINFO_HTTP_CODE ),
+			'body'     => (string) curl_multi_getcontent( $handle ),
+			'location' => $locations[ $i ],
+		);
+		curl_multi_remove_handle( $multi, $handle );
+	}
+	curl_multi_close( $multi );
+	return $responses;
 }
 
 function ajax( $fields ) {
@@ -370,7 +419,67 @@ function session_id_of( $response ) {
 
 /** Stripe sends the buyer back to the site after the payment. */
 function stripe_return( $session_id ) {
-	return http_request( 'GET', '/?wpec_process_stripe_ipn=1&ref_id=' . rawurlencode( $session_id ) );
+	return http_request( 'GET', stripe_return_endpoint( $session_id ) );
+}
+
+function stripe_return_endpoint( $session_id ) {
+	return '/?wpec_process_stripe_ipn=1&ref_id=' . rawurlencode( $session_id );
+}
+
+/** A plugin setting (the 'ppdg-settings' option). */
+function set_plugin_setting( $key, $value ) {
+	$settings         = unserialize( (string) option_value( 'ppdg-settings' ) );
+	$settings[ $key ] = $value;
+	set_option_value( 'ppdg-settings', serialize( $settings ) );
+}
+
+/** A Stripe event about a checkout session (the session as the fake Stripe API has it), as Stripe sends it to the webhook. */
+function stripe_event_payload( $type, $session_id ) {
+	$session = fakes()['sessions'][ $session_id ];
+	unset( $session['e2e_line_items'] );
+	return json_encode(
+		array(
+			'id'          => 'evt_e2e_' . md5( $type . $session_id . microtime() ),
+			'object'      => 'event',
+			'api_version' => '2025-03-31.basil',
+			'created'     => time(),
+			'livemode'    => false,
+			'type'        => $type,
+			'data'        => array( 'object' => $session ),
+		)
+	);
+}
+
+/** The Stripe-Signature header Stripe sends with a webhook request (an HMAC-SHA256 of "timestamp.payload" with the signing secret). */
+function stripe_signature_headers( $payload, $secret = E2E_WEBHOOK_SECRET ) {
+	$timestamp = time();
+	return array(
+		'Content-Type: application/json',
+		'Stripe-Signature: t=' . $timestamp . ',v1=' . hash_hmac( 'sha256', $timestamp . '.' . $payload, $secret ),
+	);
+}
+
+/** Stripe sends an event to the webhook endpoint. */
+function stripe_webhook( $type, $session_id, $secret = E2E_WEBHOOK_SECRET ) {
+	$payload = stripe_event_payload( $type, $session_id );
+	return http_request( 'POST', '/?wpec_stripe_webhook=1', $payload, stripe_signature_headers( $payload, $secret ) );
+}
+
+/** The option the plugin inserts as the lock while it processes a checkout session. */
+function stripe_session_lock_name( $session_id ) {
+	return 'wpec_stripe_session_lock_' . md5( $session_id );
+}
+
+/** The lock's value is the time it was taken and its owner's token ("time:token"). */
+function set_stripe_session_lock( $session_id, $time ) {
+	global $prefix;
+	db_write( "INSERT INTO {$prefix}options (option_name, option_value, autoload) VALUES (?, ?, 'no')", 'ss', array( stripe_session_lock_name( $session_id ), $time . ':e2eotherrequest00000' ) );
+}
+
+/** A new paid checkout session for the basic product (the buyer has paid and not come back yet). */
+function paid_stripe_session( $choices = array(), $key = 'basic' ) {
+	$page = product_page( $key );
+	return session_id_of( stripe_session( $page, purchase( $page, $choices ) ) );
 }
 
 function paypal_create( $page, $wpec_data, $order_data = null ) {
@@ -586,6 +695,145 @@ check( 'Stripe: returning from an unpaid session shows an error and creates no o
 $before   = order_ids();
 $response = stripe_return( 'cs_test_doesnotexist' );
 check( 'Stripe: returning with an unknown session ID shows an error and creates no order', contains( $response['body'], 'Stripe payment data could not be processed' ) && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+
+// ---- Stripe webhook ----
+
+section( 'Stripe webhook: off while the signing secret is empty' );
+$session  = paid_stripe_session();
+$before   = order_ids();
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: without a signing secret in the settings, a webhook request creates no order', 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+check( 'Stripe webhook: without a signing secret, the checkout session has no metadata (the request is the same as before the webhook)', empty( fakes()['sessions'][ $session ]['metadata'] ), json_encode( fakes()['sessions'][ $session ]['metadata'] ) );
+$response = stripe_return( $session );
+check_paid_order( 'Stripe without the webhook', $before, $response['location'], array( 'status' => 'paid', 'total' => '10.00', 'gateway' => 'stripe' ) );
+
+set_plugin_setting( 'stripe_test_webhook_secret', E2E_WEBHOOK_SECRET );
+
+section( 'Stripe webhook: the buyer pays and does not come back' );
+$tenoff_count = (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' );
+$session      = paid_stripe_session( array( 'quantity' => 2, 'coupon' => coupon( $ids['basic'], 'TENOFF' ) ) );
+$emails       = count( emails() );
+$before       = order_ids();
+$response     = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: the event is accepted (HTTP 200)', 200 === $response['status'], response_text( $response ) );
+$new = new_order_ids( $before );
+if ( check( 'Stripe webhook: one order is created', 1 === count( $new ), 'New orders: ' . json_encode( $new ) ) ) {
+	$order = order( $new[0] );
+	check( 'Stripe webhook: the order is paid, $18.00, Stripe', 'paid' === $order['status'] && '18.00' === $order['total'] && 'stripe' === $order['gateway'], json_encode( array( $order['status'], $order['total'], $order['gateway'] ) ) );
+	check( 'Stripe webhook: the order has the session ID and the charge ID', $session === $order['resource_id'] && 'ch_' . substr( $session, 3 ) === $order['capture_id'], json_encode( array( $order['resource_id'], $order['capture_id'] ) ) );
+	check( 'Stripe webhook: the order has the coupon discount and the coupon is redeemed', null !== order_item( $order, 'coupon' ) && $tenoff_count + 1 === (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' ), json_encode( $order['items'] ) );
+	$sent = emails_since( $emails );
+	check( 'Stripe webhook: the buyer and seller emails are sent', null !== email_to( $sent, 'stripe-buyer@example.com' ) && null !== email_to( $sent, 'seller@example.com' ), json_encode( array_column( $sent, 'to' ) ) );
+
+	$emails   = count( emails() );
+	$before   = order_ids();
+	$response = stripe_webhook( 'checkout.session.completed', $session );
+	check( 'Stripe webhook: the same event sent again is accepted and creates no other order', 200 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+	$response = stripe_return( $session );
+	check(
+		'Stripe webhook: the buyer who comes back later goes to the Thank You page of that order',
+		contains( $response['location'], 'page_id=' . $ids['thank_you_page'] ) && contains( $response['location'], 'order_id=' . $order['id'] ),
+		response_text( $response ) . ' Location: ' . $response['location']
+	);
+	check( 'Stripe webhook: ... and no other order is created, no email is sent again', 0 === count( new_order_ids( $before ) ) && 0 === count( emails_since( $emails ) ) );
+}
+
+section( 'Stripe webhook: the buyer comes back first' );
+$session  = paid_stripe_session();
+$before   = order_ids();
+$response = stripe_return( $session );
+$order    = check_paid_order( 'Stripe return with the webhook on', $before, $response['location'], array( 'status' => 'paid', 'total' => '10.00', 'gateway' => 'stripe' ) );
+$before   = order_ids();
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: the event after the return is accepted and creates no other order', 200 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+
+section( 'Stripe webhook: a delayed payment method (SEPA Direct Debit)' );
+$session = paid_stripe_session();
+$fakes   = fakes();
+$fakes['sessions'][ $session ]['payment_status'] = 'unpaid';
+save_fakes( $fakes );
+$before   = order_ids();
+$response = stripe_return( $session );
+check( 'Stripe webhook: the return from an unpaid session says the payment is being processed (HTTP 200) and creates no order', 200 === $response['status'] && contains( $response['body'], 'being processed' ) && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: checkout.session.completed for the unpaid session creates no order', 200 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+$fakes = fakes();
+$fakes['sessions'][ $session ]['payment_status'] = 'paid';
+save_fakes( $fakes );
+$emails   = count( emails() );
+$response = stripe_webhook( 'checkout.session.async_payment_succeeded', $session );
+$new      = new_order_ids( $before );
+check( 'Stripe webhook: checkout.session.async_payment_succeeded creates the paid order', 200 === $response['status'] && 1 === count( $new ) && 'paid' === order( $new[0] )['status'] && $session === order( $new[0] )['resource_id'], response_text( $response ) );
+check( 'Stripe webhook: the buyer gets the email', null !== email_to( emails_since( $emails ), 'stripe-buyer@example.com' ), json_encode( array_column( emails_since( $emails ), 'to' ) ) );
+
+section( 'Stripe webhook: the session transient is gone (the purchase data comes from the session metadata)' );
+$session = paid_stripe_session( array( 'quantity' => 2, 'variations' => array( 1 ), 'coupon' => coupon( $ids['variations'], 'TENOFF' ) ), 'variations' );
+$metadata = fakes()['sessions'][ $session ]['metadata'];
+check( 'The checkout session request saves the product ID in the session metadata', isset( $metadata['wpec_product_id'] ) && (string) $ids['variations'] === (string) $metadata['wpec_product_id'], json_encode( $metadata ) );
+db_write( "DELETE FROM {$prefix}options WHERE option_name = ?", 's', array( '_transient_wpec_checkout_session_' . $session ) );
+$before   = order_ids();
+$response = stripe_webhook( 'checkout.session.completed', $session );
+$new      = new_order_ids( $before );
+if ( check( 'Stripe webhook: without the transient, one order is created', 200 === $response['status'] && 1 === count( $new ), response_text( $response ) ) ) {
+	$order = order( $new[0] );
+	check( 'Stripe webhook: the order is the same as with the transient: 2 x ($10 + $5 Large) - 10% = $27.00', '27.00' === $order['total'] && null !== order_item( $order, 'variation' ) && null !== order_item( $order, 'coupon' ), json_encode( $order['items'] ) );
+}
+
+section( 'Stripe webhook: requests that are rejected or ignored' );
+$session  = paid_stripe_session();
+$before   = order_ids();
+$response = stripe_webhook( 'checkout.session.completed', $session, 'whsec_wrong_secret' );
+check( 'Stripe webhook: a wrong signature is rejected (HTTP 400) and creates no order', 400 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+$payload  = stripe_event_payload( 'checkout.session.completed', $session );
+$response = http_request( 'POST', '/?wpec_stripe_webhook=1', $payload, array( 'Content-Type: application/json' ) );
+check( 'Stripe webhook: a request without a signature is rejected (HTTP 400) and creates no order', 400 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+$response = stripe_webhook( 'checkout.session.expired', $session );
+check( 'Stripe webhook: another event type is accepted and ignored', 200 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+db_write( "DELETE FROM {$prefix}options WHERE option_name = ?", 's', array( '_transient_wpec_checkout_session_' . $session ) );
+$fakes = fakes();
+$fakes['sessions'][ $session ]['metadata']['wpec_site'] = 'https://another-site.example';
+save_fakes( $fakes );
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: a session of another site on the same Stripe account is accepted and ignored', 200 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+
+section( 'Stripe webhook: the return and the webhook at the same moment (one order per session)' );
+//The test site's web server runs several workers (PHP_CLI_SERVER_WORKERS in the workflow), so the two requests run in parallel.
+for ( $round = 1; $round <= 5; $round++ ) {
+	$session   = paid_stripe_session();
+	$payload   = stripe_event_payload( 'checkout.session.completed', $session );
+	$before    = order_ids();
+	$responses = http_requests_together(
+		array(
+			array( 'GET', stripe_return_endpoint( $session ), null, array() ),
+			array( 'POST', '/?wpec_stripe_webhook=1', $payload, stripe_signature_headers( $payload ) ),
+		)
+	);
+	$new = new_order_ids( $before );
+	check( "Stripe webhook, round {$round}: one order is created", 1 === count( $new ), 'New orders: ' . json_encode( $new ) . ', return: ' . response_text( $responses[0] ) . ', webhook: ' . response_text( $responses[1] ) );
+	check(
+		"Stripe webhook, round {$round}: the buyer goes to the Thank You page of that order and the webhook gets HTTP 200",
+		1 === count( $new ) && contains( $responses[0]['location'], 'order_id=' . $new[0] ) && 200 === $responses[1]['status'],
+		'Return: ' . response_text( $responses[0] ) . ' Location: ' . $responses[0]['location'] . ', webhook: ' . response_text( $responses[1] )
+	);
+}
+
+section( 'Stripe webhook: the session lock' );
+$session = paid_stripe_session();
+set_stripe_session_lock( $session, time() );
+$before   = order_ids();
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: while another request holds the lock, the webhook gets HTTP 409 (Stripe sends it again) and creates no order', 409 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+$response = stripe_return( $session );
+check( 'Stripe webhook: ... and the return says the payment is being processed and creates no order', 200 === $response['status'] && contains( $response['body'], 'being processed' ) && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+db_write( "UPDATE {$prefix}options SET option_value = ? WHERE option_name = ?", 'ss', array( ( time() - 590 ) . ':e2eotherrequest00000', stripe_session_lock_name( $session ) ) );
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: a lock younger than 10 minutes is kept (the other request may still be running): HTTP 409, no order', 409 === $response['status'] && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+db_write( "UPDATE {$prefix}options SET option_value = ? WHERE option_name = ?", 'ss', array( ( time() - 601 ) . ':e2eotherrequest00000', stripe_session_lock_name( $session ) ) );
+$response = stripe_webhook( 'checkout.session.completed', $session );
+check( 'Stripe webhook: a lock left by a request that ended (older than 10 minutes) is taken over and the order is created', 200 === $response['status'] && 1 === count( new_order_ids( $before ) ), response_text( $response ) );
+check( 'Stripe webhook: the lock is released at the end of the request', null === option_value( stripe_session_lock_name( $session ) ) );
+
+set_plugin_setting( 'stripe_test_webhook_secret', '' );
 
 // ---- PayPal ----
 
