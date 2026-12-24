@@ -93,6 +93,8 @@ The tests read the nonces and the JS data from the product page and build the re
   emails (the buyer email's merge tags are replaced); the Thank You page shows the order. Capturing the same order again fails and creates no order.
 - A price variation (the variation line), a $1 coupon (then the coupon is used up: the coupon check request rejects it, redemption limit 1).
 - A donation below the minimum passes the create order request and is rejected after the capture.
+- A pending capture: a pending order, no emails, the Thank You page says that the payment is pending and has no download link.
+  A declined capture is rejected and creates no order.
 - Rejected: a lower total (no PayPal order is created), the capture of a $0.01 PayPal order made outside the plugin (amount mismatch, no paid order),
   a capture request with a wrong nonce.
 
@@ -152,8 +154,10 @@ The tests pass a capture response like PayPal's.
   redirects to the Thank You page with the order ID and a nonce, runs `wpec_payment_completed` and sends the buyer email; the seller email when it's on.
 - Tax and shipping for the buyer's quantity; a coupon (the discount line, the redemption count); a price variation (the variation line);
   the stock goes down; a donation with the buyer's amount; a product sold in 2s can't be paid for 1.
+- A pending capture (the PayPal order is COMPLETED, its capture is PENDING) creates a pending order: the stock goes down, no emails, no
+  `wpec_payment_completed`, no download link; the Thank You page says that the payment is pending; the admin gets the "Set Order as Paid" action.
 - Rejected (no paid order, no `wpec_payment_completed`, no email): a capture lower than the price, without the tax and shipping, for fewer
-  items than ordered, with a made-up coupon, a donation below the minimum, another currency, a capture that isn't completed, more items than
+  items than ordered, with a made-up coupon, a donation below the minimum, another currency, a PayPal order that isn't completed, a declined capture, more items than
   in stock (the stock doesn't change), a product whose price data wasn't saved (the product wasn't shown).
 
 **Stripe return and webhook** (test-stripe-return-processing.php, `Payment_Processor_Stripe`)

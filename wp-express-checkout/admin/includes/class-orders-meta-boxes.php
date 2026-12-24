@@ -412,7 +412,7 @@ class Orders_Meta_Boxes {
 			</li>
             <?php } ?>
 			
-			<?php if ( !empty($is_manual_payment) && strtolower($order->get_status()) == 'pending' ) { ?>
+			<?php if ( strtolower($order->get_status()) == 'pending' ) { // A manual checkout order, or a PayPal order with a pending capture ?>
 			<li>
 				<a class="button wpec-order-action" data-action="set_paid_and_send_email" data-order="<?php echo esc_attr( $order->get_id() ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'set_paid_and_send_email' ) ); ?>" href="#">
 					<span class="dashicons dashicons-yes-alt"></span>

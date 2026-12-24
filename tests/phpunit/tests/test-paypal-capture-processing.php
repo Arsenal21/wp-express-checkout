@@ -272,6 +272,82 @@ class Test_PayPal_Capture_Processing extends WPEC_Ajax_Test_Case {
 		$this->assertCount( 1, $this->paid_orders() );
 	}
 
+	// ---- The capture is pending ----
+
+	/**
+	 * A capture response with the given capture status: the PayPal order itself is COMPLETED.
+	 */
+	private function capture_response_with_status( $amount, $status, $capture = array() ) {
+		return $this->capture_response(
+			$amount,
+			array( 'purchase_units' => array( array( 'payments' => array( 'captures' => array( array_merge( array( 'status' => $status ), $capture ) ) ) ) ) )
+		);
+	}
+
+	public function test_a_pending_capture_creates_a_pending_order_without_emails_and_downloads() {
+		WPEC_Test_Factory::update_settings( array( 'send_seller_email' => 1, 'notify_email_address' => 'seller@example.com' ) );
+		$product_id = WPEC_Test_Factory::create_product(
+			'10.00',
+			array(
+				'ppec_product_upload'       => 'http://example.org/files/e-book.pdf',
+				'wpec_product_enable_stock' => 1,
+				'wpec_product_stock_items'  => 5,
+			),
+			'Pending Product'
+		);
+		$this->show_product( $product_id );
+
+		$result = $this->process(
+			$this->capture_response_with_status( '10.00', 'PENDING', array( 'status_details' => array( 'reason' => 'RECEIVING_PREFERENCE_MANDATES_MANUAL_ACTION' ) ) ),
+			WPEC_Test_Factory::frontend_data( $product_id )
+		);
+
+		$this->assertSame( 'die', $result );
+		$this->assertCount( 0, $this->paid_orders() );
+		$this->assertCount( 0, $this->completed_actions, 'wpec_payment_completed does not run.' );
+		$this->assertFalse( tests_retrieve_phpmailer_instance()->get_sent(), 'No email is sent.' );
+		$orders = $this->orders();
+		$this->assertCount( 1, $orders );
+		$order = $orders[0];
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertSame( 'CAPTURE-1', $order->get_capture_id() );
+		$this->assertSame( '1 Pending Product - PENDING', $order->get_description() );
+		$this->assertEquals( 4, get_post_meta( $product_id, 'wpec_product_stock_items', true ), 'The stock is reserved, like for a manual checkout order.' );
+		$this->assertSame( array(), \WP_Express_Checkout\View_Downloads::get_order_downloads_list( $order->get_id() ), 'No download link.' );
+
+		//The buyer goes to the Thank You page, which says that the payment is pending.
+		$response = json_decode( $this->response_body, true );
+		$this->assertStringStartsWith( 'http://example.org/thank-you/?order_id=' . $order->get_id(), $response['redirect_url'] );
+		$_GET['order_id'] = (string) $order->get_id();
+		$_GET['_wpnonce'] = wp_create_nonce( 'thank_you_url' . $order->get_id() );
+		$page = do_shortcode( '[wpec_thank_you]' );
+		$this->assertStringContainsString( 'Pending Product', $page );
+		$this->assertStringContainsString( 'Your payment is pending at PayPal.', $page );
+		$this->assertStringNotContainsString( 'wpec_download_file', $page );
+
+		//The admin marks it as paid.
+		$order->set_status( 'paid' );
+		$this->assertCount( 1, \WP_Express_Checkout\View_Downloads::get_order_downloads_list( $order->get_id() ) );
+		$this->assertStringNotContainsString( 'Your payment is pending at PayPal.', do_shortcode( '[wpec_thank_you]' ) );
+	}
+
+	public function test_the_admin_can_set_an_order_with_a_pending_capture_as_paid() {
+		$product_id = WPEC_Test_Factory::create_product( '10.00' );
+		$this->show_product( $product_id );
+		$this->process( $this->capture_response_with_status( '10.00', 'PENDING' ), WPEC_Test_Factory::frontend_data( $product_id ) );
+		$order = $this->orders()[0];
+		$actions = function () use ( $order ) {
+			ob_start();
+			( new \WP_Express_Checkout\Admin\Orders_Meta_Boxes() )->display_actions_meta_box( get_post( $order->get_id() ) );
+			return ob_get_clean();
+		};
+
+		$this->assertStringContainsString( 'data-action="set_paid_and_send_email"', $actions() );
+
+		$order->set_status( 'paid' );
+		$this->assertStringNotContainsString( 'data-action="set_paid_and_send_email"', $actions() );
+	}
+
 	// ---- Rejected ----
 
 	public function test_a_capture_lower_than_the_price_is_rejected() {
@@ -352,6 +428,17 @@ class Test_PayPal_Capture_Processing extends WPEC_Ajax_Test_Case {
 		$this->assert_rejected(
 			$this->process( $this->capture_response( '10.00', array( 'status' => 'PAYER_ACTION_REQUIRED' ) ), WPEC_Test_Factory::frontend_data( $product_id ) ),
 			'Payment is not approved. Status: PAYER_ACTION_REQUIRED'
+		);
+		$this->assertCount( 0, $this->orders(), 'No order is created.' );
+	}
+
+	public function test_a_declined_capture_of_a_completed_paypal_order_is_rejected() {
+		$product_id = WPEC_Test_Factory::create_product( '10.00' );
+		$this->show_product( $product_id );
+
+		$this->assert_rejected(
+			$this->process( $this->capture_response_with_status( '10.00', 'DECLINED' ), WPEC_Test_Factory::frontend_data( $product_id ) ),
+			'Payment is not approved. Status: DECLINED'
 		);
 		$this->assertCount( 0, $this->orders(), 'No order is created.' );
 	}

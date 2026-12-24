@@ -892,6 +892,31 @@ check( 'PayPal: a donation below the minimum passes the create order request (it
 $response = paypal_capture( $page, $data, $create['order_id'] );
 check( 'PayPal: the donation below the $5 minimum is rejected after the capture', 'Payment amount mismatch with the original price.' === json_of( $response ) && 0 === count( array_filter( array_map( 'order', new_order_ids( $before ) ), function ( $o ) { return 'paid' === $o['status']; } ) ), response_text( $response ) );
 
+section( 'PayPal: the capture is pending or declined' );
+$page   = product_page( 'download' );
+$data   = purchase( $page );
+$create = json_of( paypal_create( $page, $data ) );
+$fakes  = fakes();
+$fakes['orders'][ $create['order_id'] ]['capture_status'] = 'PENDING';
+save_fakes( $fakes );
+$emails = count( emails() );
+$before = order_ids();
+$json   = json_of( paypal_capture( $page, $data, $create['order_id'] ) );
+$order  = check_paid_order( 'PayPal with a pending capture', $before, isset( $json['redirect_url'] ) ? $json['redirect_url'] : json_encode( $json ), array( 'status' => 'pending', 'total' => '15.00', 'gateway' => 'paypal' ) );
+if ( $order ) {
+	check( 'PayPal: no emails are sent for a pending capture', 0 === count( emails_since( $emails ) ), json_encode( array_column( emails_since( $emails ), 'to' ) ) );
+	$thank_you = http_request( 'GET', $json['redirect_url'] );
+	check( 'PayPal: the Thank You page says that the payment is pending and has no download link', contains( $thank_you['body'], 'Your payment is pending at PayPal.' ) && ! contains( $thank_you['body'], 'wpec_download_file' ), response_text( $thank_you ) );
+}
+
+$create = json_of( paypal_create( $page, $data ) );
+$fakes  = fakes();
+$fakes['orders'][ $create['order_id'] ]['capture_status'] = 'DECLINED';
+save_fakes( $fakes );
+$before   = order_ids();
+$response = paypal_capture( $page, $data, $create['order_id'] );
+check( 'PayPal: a declined capture is rejected and creates no order', 'Payment is not approved. Status: DECLINED' === json_of( $response ) && 0 === count( new_order_ids( $before ) ), response_text( $response ) );
+
 section( 'PayPal: rejected requests' );
 $page       = product_page( 'basic' );
 $data       = purchase( $page );
