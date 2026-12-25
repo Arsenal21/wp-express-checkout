@@ -34,6 +34,15 @@ abstract class Integration {
 
 	public function save_product_handler( $post_id ) {}
 
+	/**
+	 * Whether 'wpec_payment_completed' runs because the admin marked the order as paid. The logged-in member is then the admin, not the buyer.
+	 *
+	 * @return bool
+	 */
+	protected function is_completed_by_admin() {
+		return (bool) doing_action( 'wp_ajax_wpec_order_action_set_paid_and_send_email' );
+	}
+
 	public function get_plugin_name() {
 		return isset( $this->plugin_name ) ? $this->plugin_name : 'N/A';
 	}

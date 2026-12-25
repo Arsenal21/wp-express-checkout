@@ -159,6 +159,31 @@ function http_requests_together( $requests ) {
 	return $responses;
 }
 
+/**
+ * Sends a request as the test site's admin (admin / admin, see the workflow). The first call logs in.
+ *
+ * @return array Like http_request().
+ */
+function admin_request( $method, $endpoint, $fields = null ) {
+	static $cookies = null;
+	if ( null === $cookies ) {
+		$cookies = tempnam( sys_get_temp_dir(), 'wpec-e2e-cookies' );
+		admin_request( 'GET', '/wp-login.php' );
+		admin_request( 'POST', '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'testcookie' => 1 ) );
+	}
+	$location = '';
+	$curl     = http_handle( $method, $endpoint, $fields, array(), $location );
+	curl_setopt_array( $curl, array( CURLOPT_COOKIEFILE => $cookies, CURLOPT_COOKIEJAR => $cookies ) );
+	$body   = (string) curl_exec( $curl );
+	$status = (int) curl_getinfo( $curl, CURLINFO_HTTP_CODE );
+	unset( $curl );
+	return array(
+		'status'   => $status,
+		'body'     => $body,
+		'location' => $location,
+	);
+}
+
 function ajax( $fields ) {
 	return http_request( 'POST', '/wp-admin/admin-ajax.php', $fields );
 }
@@ -893,20 +918,41 @@ $response = paypal_capture( $page, $data, $create['order_id'] );
 check( 'PayPal: the donation below the $5 minimum is rejected after the capture', 'Payment amount mismatch with the original price.' === json_of( $response ) && 0 === count( array_filter( array_map( 'order', new_order_ids( $before ) ), function ( $o ) { return 'paid' === $o['status']; } ) ), response_text( $response ) );
 
 section( 'PayPal: the capture is pending or declined' );
-$page   = product_page( 'download' );
-$data   = purchase( $page );
-$create = json_of( paypal_create( $page, $data ) );
-$fakes  = fakes();
+$tenoff_count = (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' );
+$page         = product_page( 'download' );
+$data         = purchase( $page, array( 'coupon' => coupon( $ids['download'], 'TENOFF' ) ) );
+$create       = json_of( paypal_create( $page, $data ) );
+$fakes        = fakes();
 $fakes['orders'][ $create['order_id'] ]['capture_status'] = 'PENDING';
 save_fakes( $fakes );
 $emails = count( emails() );
 $before = order_ids();
 $json   = json_of( paypal_capture( $page, $data, $create['order_id'] ) );
-$order  = check_paid_order( 'PayPal with a pending capture', $before, isset( $json['redirect_url'] ) ? $json['redirect_url'] : json_encode( $json ), array( 'status' => 'pending', 'total' => '15.00', 'gateway' => 'paypal' ) );
+$order  = check_paid_order( 'PayPal with a pending capture', $before, isset( $json['redirect_url'] ) ? $json['redirect_url'] : json_encode( $json ), array( 'status' => 'pending', 'total' => '13.50', 'gateway' => 'paypal' ) );
 if ( $order ) {
-	check( 'PayPal: no emails are sent for a pending capture', 0 === count( emails_since( $emails ) ), json_encode( array_column( emails_since( $emails ), 'to' ) ) );
-	$thank_you = http_request( 'GET', $json['redirect_url'] );
+	$sent         = emails_since( $emails );
+	$seller_email = email_to( $sent, 'seller@example.com' );
+	check( 'PayPal: only the seller gets an email for a pending capture', 1 === count( $sent ) && null !== $seller_email, json_encode( array_column( $sent, 'to' ) ) );
+	check( 'PayPal: ... it says that the payment is pending and has the link to the order', $seller_email && 'Payment pending: Notification of product sale' === $seller_email['subject'] && contains( $seller_email['message'], 'The PayPal payment for this order is pending.' ) && contains( $seller_email['message'], 'post.php?post=' . $order['id'] . '&action=edit' ), json_encode( $seller_email ) );
+	check( 'PayPal: the coupon is not redeemed yet', $tenoff_count === (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' ) );
+	$thank_you_url = $json['redirect_url'];
+	$thank_you     = http_request( 'GET', $thank_you_url );
 	check( 'PayPal: the Thank You page says that the payment is pending and has no download link', contains( $thank_you['body'], 'Your payment is pending at PayPal.' ) && ! contains( $thank_you['body'], 'wpec_download_file' ), response_text( $thank_you ) );
+
+	//The admin clicks "Set Order as Paid & Send Email" on the edit order page.
+	$edit_page = admin_request( 'GET', '/wp-admin/post.php?post=' . $order['id'] . '&action=edit' );
+	$nonce     = preg_match( '/data-action="set_paid_and_send_email"[^>]*data-nonce="([^"]+)"/', $edit_page['body'], $m ) ? $m[1] : '';
+	check( 'PayPal: the edit order page has the "Set Order as Paid & Send Email" button for a pending capture', '' !== $nonce, response_text( $edit_page ) );
+	$emails   = count( emails() );
+	$fields   = array( 'action' => 'wpec_order_action_set_paid_and_send_email', 'nonce' => $nonce, 'order' => $order['id'] );
+	$response = admin_request( 'POST', '/wp-admin/admin-ajax.php', $fields );
+	$json     = json_of( $response );
+	check( 'PayPal: the admin sets the order with the pending capture as paid', ! empty( $json['success'] ) && 'paid' === order( $order['id'] )['status'], response_text( $response ) );
+	check( 'PayPal: ... the buyer gets the email', null !== email_to( emails_since( $emails ), 'paypal-buyer@example.com' ), json_encode( array_column( emails_since( $emails ), 'to' ) ) );
+	check( 'PayPal: ... the coupon is redeemed', $tenoff_count + 1 === (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' ), 'Redemptions: ' . post_meta( $tenoff_id, 'wpec_coupon_red_count' ) );
+	check( 'PayPal: ... and the Thank You page shows the download link', contains( http_request( 'GET', $thank_you_url )['body'], 'wpec_download_file' ) );
+	admin_request( 'POST', '/wp-admin/admin-ajax.php', $fields );
+	check( 'PayPal: a second click does not redeem the coupon again', $tenoff_count + 1 === (int) post_meta( $tenoff_id, 'wpec_coupon_red_count' ), 'Redemptions: ' . post_meta( $tenoff_id, 'wpec_coupon_red_count' ) );
 }
 
 $create = json_of( paypal_create( $page, $data ) );
