@@ -29,7 +29,7 @@ class Simple_WP_Membership extends Integration {
 		Logger::log( 'Calling swpm_handle_subsc_signup_stand_alone' );
 
 		$swpm_id = '';
-		if ( \SwpmMemberUtils::is_member_logged_in() ) {
+		if ( ! $this->is_completed_by_admin() && \SwpmMemberUtils::is_member_logged_in() ) {
 			$swpm_id = \SwpmMemberUtils::get_logged_in_members_id();
 		}
 

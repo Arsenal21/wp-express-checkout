@@ -34,6 +34,9 @@ $trial_payment = $order->get_item( 'trial' );
 
 <div class="wpec-order-details-wrap">
     <h4><?php esc_html_e( 'Thank you for your purchase.', 'wp-express-checkout' ); ?></h4>
+    <?php if ( 'paypal' === $payment_gateway && 'pending' === $order_status ) { ?>
+        <p class="wpec-order-pending-msg"><?php esc_html_e( 'Your payment is pending at PayPal. The order will be completed when the payment is confirmed.', 'wp-express-checkout' ); ?></p>
+    <?php } ?>
     <div class="wpec-order-data-box">
         <div class="wpec-order-data-box-col wpec-order-data-box-col-date">
             <div class="wpec-order-data-box-col-label"><?php esc_html_e( "Date", "wp-express-checkout" ); ?></div>
