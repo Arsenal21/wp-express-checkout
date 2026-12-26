@@ -4,7 +4,7 @@ Donate link: https://wp-express-checkout.com/
 Tags: paypal, stripe, payment, ecommerce, sell
 Requires at least: 6.0
 Tested up to: 7.2
-Stable tag: 2.5.7
+Stable tag: 2.5.8
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -176,7 +176,7 @@ None
 
 == Changelog ==
 
-= WIP =
+= 2.5.8 =
 * Added an optional Stripe webhook, so orders are still created when the buyer doesn't return to the site after paying. It also supports delayed payment methods such as SEPA Direct Debit. To turn it on, add the webhook signing secret in the Stripe settings.
 
 = 2.5.7 =
