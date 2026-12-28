@@ -7,11 +7,11 @@ namespace Composer\Autoload;
 class ComposerStaticInitecb54881939c5593641ad428bda777ea
 {
     public static $prefixLengthsPsr4 = array (
-        'S' => 
+        'S' =>
         array (
             'Sample\\' => 7,
         ),
-        'P' => 
+        'P' =>
         array (
             'PayPalHttp\\' => 11,
             'PayPalCheckoutSdk\\' => 18,
@@ -19,15 +19,15 @@ class ComposerStaticInitecb54881939c5593641ad428bda777ea
     );
 
     public static $prefixDirsPsr4 = array (
-        'Sample\\' => 
+        'Sample\\' =>
         array (
             0 => __DIR__ . '/..' . '/paypal/paypal-checkout-sdk/samples',
         ),
-        'PayPalHttp\\' => 
+        'PayPalHttp\\' =>
         array (
             0 => __DIR__ . '/..' . '/paypal/paypalhttp/lib/PayPalHttp',
         ),
-        'PayPalCheckoutSdk\\' => 
+        'PayPalCheckoutSdk\\' =>
         array (
             0 => __DIR__ . '/..' . '/paypal/paypal-checkout-sdk/lib/PayPalCheckoutSdk',
         ),
@@ -96,6 +96,7 @@ class ComposerStaticInitecb54881939c5593641ad428bda777ea
         'WP_Express_Checkout\\Self_Hooks_Handler' => __DIR__ . '/../..' . '/includes/class-self-hooks-handler.php',
         'WP_Express_Checkout\\Shortcodes' => __DIR__ . '/../..' . '/public/includes/class-shortcodes.php',
         'WP_Express_Checkout\\Stripe_Payment_Button_Ajax_Handler' => __DIR__ . '/../..' . '/includes/class-stripe-button-ajax-handler.php',
+        'WP_Express_Checkout\\Stripe_Webhook' => __DIR__ . '/../..' . '/public/includes/class-stripe-webhook.php',
         'WP_Express_Checkout\\Tags' => __DIR__ . '/../..' . '/includes/class-tags.php',
         'WP_Express_Checkout\\Utils' => __DIR__ . '/../..' . '/includes/class-utils.php',
         'WP_Express_Checkout\\Utils_Downloads' => __DIR__ . '/../..' . '/includes/class-utils-downloads.php',

@@ -5,7 +5,6 @@ namespace WP_Express_Checkout\Admin;
 use WP_Express_Checkout\Main;
 use WP_Express_Checkout\Products;
 use WP_Express_Checkout\Orders;
-use WP_Express_Checkout\Payment_Processor_Stripe;
 use WP_Express_Checkout\Utils;
 use WP_Express_Checkout\Utils_Kses;
 
@@ -267,7 +266,8 @@ class Admin {
 		add_settings_section( 'wpec-stripe-settings-section', __( 'Stripe General Settings', 'wp-express-checkout' ), null, 'wpec-stripe-settings' );
 		add_settings_section( 'wpec-stripe-live-sandbox-mode-section', __( 'Live Mode or Sandbox', 'wp-express-checkout' ), null, 'wpec-stripe-settings' );
 		add_settings_section( 'wpec-stripe-credentials-section', __( 'Stripe API Credentials', 'wp-express-checkout' ), null, 'wpec-stripe-api-credentials');
-		add_settings_section( 'wpec-stripe-button-style-section', __( 'Stripe Button Appearance Settings', 'wp-express-checkout' ), null, 'wpec-stripe-btn-appearance' );
+		add_settings_section( 'wpec-stripe-webhooks-section', __( 'Stripe Webhooks (Optional)', 'wp-express-checkout' ), array( $this, 'load_stripe_webhook_scripts' ), 'wpec-stripe-api-credentials' );
+		add_settings_section( 'wpec-stripe-button-style-section', __( 'Stripe Button Appearance Settings', 'wp-express-checkout' ), array($this, 'load_stripe_button_appearance_scripts'), 'wpec-stripe-btn-appearance' );
 
 		// Manual Checkout Tab Sections
 		add_settings_section( 'wpec-manual-checkout-section', __( 'Manual/Offline Checkout Settings', 'wp-express-checkout' ), null, $this->plugin_slug . '-manual-checkout' );
@@ -625,27 +625,36 @@ class Admin {
 				'desc'  => __( 'Enter your Stripe Secret Key for test mode.', 'wp-express-checkout' ),
 			)
 		);
-		$webhook_desc = sprintf(
-			/* translators: 1: the webhook endpoint URL, 2: the event names. */
-			__( 'Optional. In the Stripe Dashboard (Developers > Webhooks), add the endpoint %1$s with the events %2$s, then paste its signing secret (whsec_...) here. The webhook creates the order when the buyer pays but doesn\'t come back to the site, and for delayed payment methods such as SEPA Direct Debit. Leave it empty to keep it off.', 'wp-express-checkout' ),
-			'<code>' . esc_html( Payment_Processor_Stripe::get_webhook_url() ) . '</code>',
-			'<code>' . implode( '</code>, <code>', Payment_Processor_Stripe::WEBHOOK_EVENTS ) . '</code>'
-		);
-		add_settings_field( 'stripe_live_webhook_secret', __( 'Live Webhook Signing Secret', 'wp-express-checkout' ), array( $this, 'settings_field_callback' ), 'wpec-stripe-api-credentials', 'wpec-stripe-credentials-section',
+
+		add_settings_field(
+			'stripe_webhook_live_status',
+			__( 'Live Webhook Status', 'wp-express-checkout' ),
+			array( $this, 'render_stripe_webhook_status' ),
+			'wpec-stripe-api-credentials',
+			'wpec-stripe-webhooks-section',
 			array(
-				'field' => 'stripe_live_webhook_secret',
-				'type'  => 'text',
-				'class' => 'wpec_input_width_three_fourth',
-				'desc'  => $webhook_desc,
+				'mode' => 'live',
 			)
 		);
-		add_settings_field( 'stripe_test_webhook_secret', __( 'Test Webhook Signing Secret', 'wp-express-checkout' ), array( $this, 'settings_field_callback' ), 'wpec-stripe-api-credentials', 'wpec-stripe-credentials-section',
+
+		add_settings_field(
+			'stripe_webhook_sandbox_status',
+			__( 'Sandbox Webhook Status', 'wp-express-checkout' ),
+			array( $this, 'render_stripe_webhook_status' ),
+			'wpec-stripe-api-credentials',
+			'wpec-stripe-webhooks-section',
 			array(
-				'field' => 'stripe_test_webhook_secret',
-				'type'  => 'text',
-				'class' => 'wpec_input_width_three_fourth',
-				'desc'  => $webhook_desc,
+				'mode' => 'test',
 			)
+		);
+
+		add_settings_field(
+			'stripe_webhook_delete',
+			__( 'Delete Webhooks', 'wp-express-checkout' ),
+			array( $this, 'render_stripe_webhook_delete' ),
+			'wpec-stripe-api-credentials',
+			'wpec-stripe-webhooks-section',
+			array()
 		);
 
 		// stripe button style section.
@@ -1261,6 +1270,50 @@ class Admin {
 		$delete_cache_url_nonced = add_query_arg('_wpnonce', wp_create_nonce('wpec_ppcp_delete_cache'), $delete_cache_url);
 		echo '<a class="button wpsc-paypal-delete-cache-btn" href="' . esc_url_raw( $delete_cache_url_nonced ) . '">' . esc_html__( 'Delete Token Cache', 'wp-express-checkout' ) . '</a>';
 		echo '<p class="description">' . esc_html__( 'This will delete the PayPal API access token cache. This is useful if you are having issues with the PayPal API after changing/updating the API credentials.', 'wp-express-checkout' ) . '</p>';
+	}
+
+
+	public function load_stripe_webhook_scripts() {
+		wp_enqueue_script( 'wpec-stripe-webhooks', WPEC_PLUGIN_URL . '/assets/js/admin-stripe-webhooks.js', array(), WPEC_PLUGIN_VER, true );
+		wp_localize_script( 'wpec-stripe-webhooks', 'wpecStripeData', array(
+			'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+			'str'                   => array(
+				'clearing'        => __( 'Clearing...', 'wp-express-checkout' ),
+				'errorOccured'    => __( 'Error occurred:', 'wp-express-checkout' ),
+				'creatingWebhook' => __( 'Creating webhook...', 'wp-express-checkout' ),
+				'deleting'        => __( 'Deleting...', 'wp-express-checkout' ),
+			),
+			'nonce_check_stripe_webhook'  => wp_create_nonce( 'wpec-check-stripe-webhook' ),
+			'nonce_create_stripe_webhook'  => wp_create_nonce( 'wpec-create-stripe-webhook' ),
+			'nonce_delete_stripe_webhook'  => wp_create_nonce( 'wpec-delete-stripe-webhook' ),
+		) );
+
+		echo wp_kses_post( wpautop(__( 'The webhook creates the order when the buyer pays but doesn\'t come back to the site, and for delayed payment methods such as SEPA Direct Debit. Leave it empty to keep it off.', 'wp-express-checkout' )));
+	}
+	
+	public function load_stripe_button_appearance_scripts() {
+		wp_enqueue_script( 'wpec-stripe-button-appearance', WPEC_PLUGIN_URL . '/assets/js/admin-stripe-btn-appearance.js', array(), WPEC_PLUGIN_VER, true );
+	}
+
+	/**
+	 * Renders the Stripe Webhook Status field
+	 *
+	 * @param array $args The field args.
+	 */
+	public function render_stripe_webhook_status( $args ) {
+		?>
+		<span class="wpec-<?php echo esc_attr( $args['mode'] ); ?>-stripe-webhook-status"><span class="dashicons dashicons-update"></span> <?php esc_html_e( 'Checking...', 'wp-express-checkout' ); ?></span>
+		<p><button style="display: none" class="button wpec-create-stripe-webhook-btn" data-hook-mode="<?php echo esc_attr( $args['mode'] ); ?>"><?php esc_html_e( 'Create Webhook', 'wp-express-checkout' ); ?></button></p>
+		<?php
+	}
+
+	/**
+	 * Renders the Stripe Webhook Delete field
+	 */
+	public function render_stripe_webhook_delete() {
+		?>
+		<button type="button" class="button" id="wpec-delete-stripe-webhooks-btn"><?php esc_html_e( 'Delete Webhooks', 'wp-express-checkout' ) ?></button>
+		<?php
 	}
 
 	protected function wrap_label( $input, $label = '', $label_pos = 'before' ) {

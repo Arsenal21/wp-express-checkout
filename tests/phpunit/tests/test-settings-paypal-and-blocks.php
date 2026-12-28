@@ -16,6 +16,21 @@ class Test_Settings_PayPal_And_Blocks extends WP_UnitTestCase {
 		$this->assertSame( 'Pay with card', \WP_Express_Checkout\Main::get_instance()->get_setting( 'stripe_btn_text' ) );
 	}
 
+	public function test_programmatic_setting_update_is_not_discarded_by_the_form_sanitizer() {
+		$sanitizer = static function () {
+			return get_option( 'ppdg-settings' );
+		};
+		add_filter( 'sanitize_option_ppdg-settings', $sanitizer, 10 );
+
+		try {
+			\WP_Express_Checkout\Main::get_instance()->update_settings( 'stripe_test_webhook_id', 'we_test' );
+		} finally {
+			remove_filter( 'sanitize_option_ppdg-settings', $sanitizer, 10 );
+		}
+
+		$this->assertSame( 'we_test', \WP_Express_Checkout\Main::get_instance()->get_setting( 'stripe_test_webhook_id' ) );
+	}
+
 	// ---- PayPal ----
 
 	private function paypal_sdk_url() {
