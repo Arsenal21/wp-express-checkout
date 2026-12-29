@@ -68,6 +68,7 @@ return array(
     'WP_Express_Checkout\\Self_Hooks_Handler' => $baseDir . '/includes/class-self-hooks-handler.php',
     'WP_Express_Checkout\\Shortcodes' => $baseDir . '/public/includes/class-shortcodes.php',
     'WP_Express_Checkout\\Stripe_Payment_Button_Ajax_Handler' => $baseDir . '/includes/class-stripe-button-ajax-handler.php',
+    'WP_Express_Checkout\\Stripe_Webhook' => $baseDir . '/public/includes/class-stripe-webhook.php',
     'WP_Express_Checkout\\Tags' => $baseDir . '/includes/class-tags.php',
     'WP_Express_Checkout\\Utils' => $baseDir . '/includes/class-utils.php',
     'WP_Express_Checkout\\Utils_Downloads' => $baseDir . '/includes/class-utils-downloads.php',

@@ -80,3 +80,16 @@
     height: 55px;
     font-size: 1.3rem;
 }
+
+.wpec-live-stripe-webhook-status span.dashicons-no,
+.wpec-test-stripe-webhook-status span.dashicons-no {
+    color:red;
+}
+.wpec-live-stripe-webhook-status span.dashicons-warning,
+.wpec-test-stripe-webhook-status span.dashicons-warning {
+    color:sandybrown;
+}
+.wpec-live-stripe-webhook-status span.dashicons-yes,
+.wpec-test-stripe-webhook-status span.dashicons-yes {
+    color:green;
+}

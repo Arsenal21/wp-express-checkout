@@ -229,6 +229,36 @@ class Main {
 	}
 
 	/**
+	 * Updates the setting field value.
+	 *
+	 * @param string $field The field name.
+	 * @param mixed  $value The value to set.
+	 *
+	 * @return void
+	 */
+	public function update_settings( $field, $value ) {
+		$field = sanitize_key( $field );
+
+		$settings = (array) get_option( 'ppdg-settings', self::get_defaults() );
+		$settings = array_merge( self::get_defaults(), $settings );
+
+		$settings[ $field ] = $value;
+
+		// The settings form sanitizer needs the page tab to know which fields to validate;
+		// without it, it returns the existing settings and discards this programmatic update.
+		// Override that result only for this write, which uses the settings array built above.
+		$settings_sanitizer = static function () use ( $settings ) {
+			return $settings;
+		};
+		add_filter( 'sanitize_option_ppdg-settings', $settings_sanitizer, PHP_INT_MAX );
+		try {
+			update_option( 'ppdg-settings', $settings );
+		} finally {
+			remove_filter( 'sanitize_option_ppdg-settings', $settings_sanitizer, PHP_INT_MAX );
+		}
+	}
+
+	/**
 	 * Return the plugin slug.
 	 *
 	 * @since    1.0.0
@@ -438,6 +468,8 @@ class Main {
 			'stripe_test_secret_key'   => '',
 			'stripe_live_webhook_secret' => '',
 			'stripe_test_webhook_secret' => '',
+			'stripe_test_webhook_id' => '',
+			'stripe_live_webhook_id' => '',
 			'stripe_btn_text'            => 'Stripe Checkout',
 			'stripe_btn_shape'            => 'rect',
 			'stripe_btn_height'           => 'medium', /* use a default height of medium for best results */

@@ -50,14 +50,17 @@ class Test_Stripe_Return_Processing extends WP_UnitTestCase {
 
 	public function test_the_webhook_is_off_until_the_signing_secret_of_the_current_mode_is_set() {
 		WPEC_Test_Factory::update_settings( array( 'stripe_is_live' => 0, 'stripe_test_webhook_secret' => '', 'stripe_live_webhook_secret' => 'whsec_live' ) );
-		$this->assertFalse( \WP_Express_Checkout\Payment_Processor_Stripe::is_webhook_enabled() );
+		$this->assertFalse( \WP_Express_Checkout\Stripe_Webhook::is_webhook_enabled() );
+
+		WPEC_Test_Factory::update_settings( array( 'stripe_test_webhook_secret' => '   ' ) );
+		$this->assertFalse( \WP_Express_Checkout\Stripe_Webhook::is_webhook_enabled() );
 
 		WPEC_Test_Factory::update_settings( array( 'stripe_test_webhook_secret' => ' whsec_test ' ) );
-		$this->assertTrue( \WP_Express_Checkout\Payment_Processor_Stripe::is_webhook_enabled() );
-		$this->assertSame( 'whsec_test', \WP_Express_Checkout\Payment_Processor_Stripe::get_webhook_signing_secret() );
+		$this->assertTrue( \WP_Express_Checkout\Stripe_Webhook::is_webhook_enabled() );
+		$this->assertSame( 'whsec_test', \WP_Express_Checkout\Stripe_Webhook::get_webhook_signing_secret() );
 
 		WPEC_Test_Factory::update_settings( array( 'stripe_is_live' => 1 ) );
-		$this->assertSame( 'whsec_live', \WP_Express_Checkout\Payment_Processor_Stripe::get_webhook_signing_secret() );
+		$this->assertSame( 'whsec_live', \WP_Express_Checkout\Stripe_Webhook::get_webhook_signing_secret() );
 	}
 
 	public function test_only_one_request_gets_the_lock_of_a_session() {

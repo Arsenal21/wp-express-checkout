@@ -24,11 +24,6 @@ class Payment_Processor_Stripe {
 	private StripeClient $stripe_client;
 
 	/**
-	 * The Stripe events the webhook processes (the endpoint in the Stripe Dashboard should send these).
-	 */
-	const WEBHOOK_EVENTS = array( 'checkout.session.completed', 'checkout.session.async_payment_succeeded' );
-
-	/**
 	 * A session lock older than this (seconds) is left by a request that ended without releasing it, and can be taken over.
 	 */
 	const SESSION_LOCK_TIMEOUT = 600;
@@ -46,26 +41,6 @@ class Payment_Processor_Stripe {
 	public function __construct() {
 		add_action( 'init', array( $this, 'process_stripe_payment' ), 999 ); // Lower priority is important
 		add_action( 'init', array( $this, 'process_stripe_webhook' ), 999 );
-	}
-
-	/**
-	 * The webhook signing secret (whsec_...) for the current mode. The webhook is off while it is empty.
-	 */
-	public static function get_webhook_signing_secret() {
-		$wpec = Main::get_instance();
-		$key  = $wpec->get_setting( 'stripe_is_live' ) ? 'stripe_live_webhook_secret' : 'stripe_test_webhook_secret';
-		return trim( (string) $wpec->get_setting( $key ) );
-	}
-
-	public static function is_webhook_enabled() {
-		return '' !== self::get_webhook_signing_secret();
-	}
-
-	/**
-	 * The URL to add as the webhook endpoint in the Stripe Dashboard.
-	 */
-	public static function get_webhook_url() {
-		return add_query_arg( 'wpec_stripe_webhook', '1', site_url( '/' ) );
 	}
 
 	public function process_stripe_payment() {
@@ -122,7 +97,7 @@ class Payment_Processor_Stripe {
 	 * With the webhook on, the webhook often creates the order before the buyer is back, so the buyer goes to that order's Thank You page.
 	 */
 	private function show_processed_order( $order_id ) {
-		if ( self::is_webhook_enabled() ) {
+		if ( Stripe_Webhook::is_webhook_enabled() ) {
 			Logger::log( 'Stripe: the order for this checkout session was already created (order ID ' . $order_id . ').' );
 			$this->redirect_to_thank_you_page( $order_id );
 		}
@@ -151,7 +126,7 @@ class Payment_Processor_Stripe {
 	}
 
 	/**
-	 * The Stripe webhook: site_url/?wpec_stripe_webhook=1 (see get_webhook_url()). Off while the webhook signing secret is empty.
+	 * The Stripe webhook: home_url/?wpec_stripe_webhook_event=1 (see get_webhook_url()). Off while the webhook signing secret is empty.
 	 *
 	 * It creates the order when the buyer pays but doesn't come back to the success URL (closes the tab, loses the connection),
 	 * and for a delayed payment method (SEPA Direct Debit, ...) when checkout.session.async_payment_succeeded arrives.
@@ -159,10 +134,10 @@ class Payment_Processor_Stripe {
 	 * checkout session, and whichever comes second finds the order and doesn't create another one.
 	 */
 	public function process_stripe_webhook() {
-		if ( ! isset( $_GET['wpec_stripe_webhook'] ) ) {
+		if ( ! isset( $_GET['wpec_stripe_webhook_event'] ) && ! isset( $_GET['wpec_stripe_webhook'] ) ) {
 			return;
 		}
-		$secret = self::get_webhook_signing_secret();
+		$secret = Stripe_Webhook::get_webhook_signing_secret();
 		if ( '' === $secret ) {
 			// The webhook is off.
 			return;
@@ -170,22 +145,32 @@ class Payment_Processor_Stripe {
 
 		Utils::load_stripe_sdk();
 		$payload   = (string) file_get_contents( 'php://input' );
+
+		Logger::log( 'Stripe webhook payload: ' . $payload );
+
 		$signature = isset( $_SERVER['HTTP_STRIPE_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_STRIPE_SIGNATURE'] ) ) : '';
 		try {
 			$event = \Stripe\Webhook::constructEvent( $payload, $signature, $secret );
 		} catch ( \Exception $e ) {
 			Logger::log( 'Stripe webhook: the request is rejected (' . $e->getMessage() . ').', false );
-			self::send_webhook_response( 400, 'Invalid signature.' );
+			Stripe_Webhook::send_webhook_response( 400, 'Invalid signature.' );
 		}
 
-		if ( ! in_array( $event->type, self::WEBHOOK_EVENTS, true ) ) {
-			self::send_webhook_response( 200, 'Event type not used.' );
+		if ( ! in_array( $event->type, Stripe_Webhook::allowed_stripe_webhook_events(), true ) ) {
+			Stripe_Webhook::send_webhook_response( 200, 'Event type not used.' );
 		}
+
+		/**
+		 * Fires when a Stripe webhook event is received.
+		 *
+		 * @param \Stripe\Event $event The Stripe event object.
+		 */
+		do_action('wpec_stripe_webhook_event', $event);
 
 		$session    = $event->data->object;
 		$session_id = (string) $session->id;
 		if ( 'payment' !== $session->mode ) {
-			self::send_webhook_response( 200, 'Not a one-time payment session.' );
+			Stripe_Webhook::send_webhook_response( 200, 'Not a one-time payment session.' );
 		}
 
 		$this->trans = get_transient( 'wpec_checkout_session_' . $session_id );
@@ -193,26 +178,26 @@ class Payment_Processor_Stripe {
 			$this->wpec_data = $this->trans['wpec_data'];
 		} elseif ( ! $this->load_checkout_session_data_from_metadata( $session ) ) {
 			// Another site or app on the same Stripe account, or a session created before the metadata was added.
-			self::send_webhook_response( 200, 'Not a checkout session of this site.' );
+			Stripe_Webhook::send_webhook_response( 200, 'Not a checkout session of this site.' );
 		}
 
 		if ( 'paid' !== $session->payment_status ) {
 			// A delayed payment method: checkout.session.async_payment_succeeded comes when it is paid.
-			self::send_webhook_response( 200, 'Not paid yet.' );
+			Stripe_Webhook::send_webhook_response( 200, 'Not paid yet.' );
 		}
 
 		if ( self::check_if_checkout_session_processed( $session_id ) ) {
-			self::send_webhook_response( 200, 'The order is already created.' );
+			Stripe_Webhook::send_webhook_response( 200, 'The order is already created.' );
 		}
 		if ( ! self::lock_checkout_session( $session_id ) ) {
 			if ( self::wait_for_checkout_session_order( $session_id ) ) {
-				self::send_webhook_response( 200, 'The order is already created.' );
+				Stripe_Webhook::send_webhook_response( 200, 'The order is already created.' );
 			}
 			// Stripe sends the event again later.
-			self::send_webhook_response( 409, 'The checkout session is being processed by another request.' );
+			Stripe_Webhook::send_webhook_response( 409, 'The checkout session is being processed by another request.' );
 		}
 		if ( self::check_if_checkout_session_processed( $session_id ) ) {
-			self::send_webhook_response( 200, 'The order is already created.' );
+			Stripe_Webhook::send_webhook_response( 200, 'The order is already created.' );
 		}
 
 		Logger::log( 'Stripe webhook: ' . $event->type . ' for checkout session ' . $session_id . '.' );
@@ -222,9 +207,9 @@ class Payment_Processor_Stripe {
 		} catch ( \Exception $e ) {
 			Logger::log( 'Stripe webhook: ' . $e->getMessage(), false );
 			// Stripe sends the event again later.
-			self::send_webhook_response( 500, 'The order could not be created.' );
+			Stripe_Webhook::send_webhook_response( 500, 'The order could not be created.' );
 		}
-		self::send_webhook_response( 200, 'Order ' . $order_id . ' created.' );
+		Stripe_Webhook::send_webhook_response( 200, 'Order ' . $order_id . ' created.' );
 	}
 
 	/**
@@ -250,13 +235,6 @@ class Payment_Processor_Stripe {
 		}
 		Logger::log( 'Stripe webhook: the checkout session transient is gone, the purchase data is taken from the session metadata.' );
 		return true;
-	}
-
-	private static function send_webhook_response( $status, $message ) {
-		status_header( $status );
-		header( 'Content-Type: text/plain; charset=utf-8' );
-		echo esc_html( $message );
-		exit;
 	}
 
 	/**
@@ -317,7 +295,7 @@ class Payment_Processor_Stripe {
 			// Check the Checkout Session's payment_status property
 			// to determine if fulfillment should be performed
 			if ( $sess->payment_status != 'paid' ) {
-				if ( self::is_webhook_enabled() ) {
+				if ( Stripe_Webhook::is_webhook_enabled() ) {
 					// A delayed payment method (SEPA Direct Debit, ...) returns unpaid; the webhook creates the order when Stripe reports the payment.
 					wp_die( esc_html__( 'Your payment is being processed. You will receive an email when it is confirmed.', 'wp-express-checkout' ), '', array( 'response' => 200 ) );
 				}

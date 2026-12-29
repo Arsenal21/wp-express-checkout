@@ -58,6 +58,8 @@ class Init {
 
 			//NOP
 		}
+
+		new Stripe_Webhook();
 	}
 
 	public function do_admin_init_time_tasks() {
