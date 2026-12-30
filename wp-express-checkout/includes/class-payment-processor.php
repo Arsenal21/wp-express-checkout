@@ -19,6 +19,11 @@ use WP_Express_Checkout\Debug\Logger;
 class Payment_Processor {
 
 	/**
+	 * The order meta with PayPal's capture response, while the capture is pending.
+	 */
+	const PENDING_PAYMENT_META_KEY = 'wpec_order_pending_payment';
+
+	/**
 	 * The class instance.
 	 *
 	 * @var Payment_Processor
@@ -61,6 +66,14 @@ class Payment_Processor {
 		}
 
 		$this->check_status( $payment );
+
+		// A COMPLETED PayPal order can have a capture that is PENDING (for example held for review, or waiting for the merchant to accept it) or DECLINED.
+		$capture_status = $this->get_capture_status( $payment );
+		if ( ! in_array( $capture_status, array( 'COMPLETED', 'PENDING' ), true ) ) {
+			/* translators: %s is payment status */
+			$this->send_error( sprintf( __( 'Payment is not approved. Status: %s', 'wp-express-checkout' ), esc_attr( $capture_status ) ), 3008 );
+		}
+		$is_pending = 'PENDING' === $capture_status;
 
 		// Log debug (if enabled).
 		Logger::log( 'Processing payment (server-side capture) ...' );
@@ -116,7 +129,7 @@ class Payment_Processor {
 
 		$order->set_payment_gateway( 'paypal' );
 		/* translators: Order title: {Quantity} {Item name} - {Status} */
-		$order->set_description( sprintf( __( '%1$d %2$s - %3$s', 'wp-express-checkout' ), $quantity, $item_name, $this->get_transaction_status( $payment ) ) );
+		$order->set_description( sprintf( __( '%1$d %2$s - %3$s', 'wp-express-checkout' ), $quantity, $item_name, $capture_status ) );
 		$order->set_currency( $currency );
 		$order->set_resource_id( $this->get_transaction_id( $payment ) );
 		$order->set_capture_id( $this->get_capture_id( $payment ) );
@@ -175,7 +188,8 @@ class Payment_Processor {
 
 		// If code execution got this far, it means everything is ok with payment
 		// let's insert order.
-		$order->set_status( 'paid' );
+		// Like a manual checkout order, an order with a pending capture waits for the admin to mark it as paid.
+		$order->set_status( $is_pending ? 'pending' : 'paid' );
 
 		$product->update_stock_items( $quantity );
 
@@ -183,15 +197,26 @@ class Payment_Processor {
 
 		$order->generate_search_index();
 
-		// Send email to buyer if enabled.
-		Emails::send_buyer_email( $order );
+		if ( $is_pending ) {
+			$pending_reason = $this->get_capture_status_reason( $payment );
+			Logger::log( 'The PayPal capture ' . $this->get_capture_id( $payment ) . ' is pending (reason: ' . $pending_reason . '). The order stays pending, the buyer gets no email.' );
 
-		// Send email to seller if needs.
-		Emails::send_seller_email( $order );
+			// Keep the capture response: 'wpec_payment_completed' needs it when the admin marks the order as paid (see complete_pending_payment()).
+			update_post_meta( $order_id, self::PENDING_PAYMENT_META_KEY, wp_slash( $payment ) );
 
-		// Trigger the action hook.
-		do_action( 'wpec_payment_completed', $payment, $order_id, $item_id );
-		Logger::log( 'Payment processing completed' );
+			// Tell the seller that the order needs attention.
+			Emails::send_seller_email( $order, $this->get_pending_payment_notice( $order, $pending_reason ) );
+		} else {
+			// Send email to buyer if enabled.
+			Emails::send_buyer_email( $order );
+
+			// Send email to seller if needs.
+			Emails::send_seller_email( $order );
+
+			// Trigger the action hook.
+			do_action( 'wpec_payment_completed', $payment, $order_id, $item_id );
+			Logger::log( 'Payment processing completed' );
+		}
 
 		$res = array();
 
@@ -588,6 +613,72 @@ class Payment_Processor {
 		}
 
 		return "";
+	}
+
+	/**
+	 * Retrieves the status of the PayPal capture (COMPLETED, PENDING, DECLINED...). The status of the PayPal order doesn't tell whether the money was received.
+	 *
+	 * @param array $payment
+	 * @return string
+	 */
+	protected function get_capture_status( $payment ) {
+		return isset( $payment['purchase_units'][0]['payments']['captures'][0]['status'] ) ? strtoupper( $payment['purchase_units'][0]['payments']['captures'][0]['status'] ) : '';
+	}
+
+	/**
+	 * Retrieves the reason PayPal gives for a pending capture.
+	 *
+	 * @param array $payment
+	 * @return string
+	 */
+	protected function get_capture_status_reason( $payment ) {
+		return isset( $payment['purchase_units'][0]['payments']['captures'][0]['status_details']['reason'] ) ? $payment['purchase_units'][0]['payments']['captures'][0]['status_details']['reason'] : '';
+	}
+
+	/**
+	 * The text for the seller about an order with a pending capture (at the top of the seller email).
+	 *
+	 * @param Order  $order
+	 * @param string $reason The reason PayPal gives for the pending capture (can be empty).
+	 * @return string
+	 */
+	protected function get_pending_payment_notice( $order, $reason ) {
+		$notice = __( 'The PayPal payment for this order is pending. The order is not paid yet, and the buyer has not received the purchase email.', 'wp-express-checkout' );
+		if ( '' !== $reason ) {
+			/* translators: %s is the reason code PayPal gives, for example PENDING_REVIEW */
+			$notice .= ' ' . sprintf( __( 'Reason given by PayPal: %s.', 'wp-express-checkout' ), sanitize_text_field( $reason ) );
+		}
+		/* translators: %s is the URL of the order in the admin area */
+		$notice .= "\n\n" . sprintf( __( 'Check the payment in your PayPal account. When it is completed, open the order and click "Set Order as Paid & Send Email": %s', 'wp-express-checkout' ), admin_url( 'post.php?post=' . $order->get_id() . '&action=edit' ) );
+
+		return $notice;
+	}
+
+	/**
+	 * Completes an order that had a pending PayPal capture, after the admin has marked it as paid: runs 'wpec_payment_completed' with
+	 * the capture response saved with the order (as PayPal sent it, so the status of its capture is still PENDING).
+	 *
+	 * Does nothing for other orders. The saved response is deleted first, so the action runs once even if the admin clicks twice.
+	 *
+	 * @param Order $order
+	 * @return bool True if the action was run.
+	 */
+	public static function complete_pending_payment( $order ) {
+		$order_id = $order->get_id();
+		$payment  = get_post_meta( $order_id, self::PENDING_PAYMENT_META_KEY, true );
+
+		if ( empty( $payment ) || ! delete_post_meta( $order_id, self::PENDING_PAYMENT_META_KEY ) ) {
+			return false;
+		}
+
+		$product_item = $order->get_item( Products::$products_slug );
+		$item_id      = isset( $product_item['post_id'] ) ? $product_item['post_id'] : 0;
+
+		// Trigger the action hook.
+		do_action( 'wpec_payment_completed', $payment, $order_id, $item_id );
+		Logger::log( 'The order ' . $order_id . ' had a pending PayPal capture and is now marked as paid. Payment processing completed.' );
+
+		return true;
 	}
 
 	/**

@@ -125,6 +125,32 @@ class Test_Integrations extends WP_UnitTestCase {
 		$this->assertSame( 42, $this->calls( 'swpm_handle_subsc_signup_stand_alone' )[0]['args'][3] );
 	}
 
+	public function test_the_membership_goes_to_the_buyer_when_the_admin_sets_the_order_as_paid() {
+		//The admin is also a member.
+		SwpmMemberUtils::$logged_in_member_id = 42;
+		Emember_Auth::$member_id              = 42;
+		$product_id  = WPEC_Test_Factory::create_product( '10', array( 'wpec_product_swpm_level' => 3, 'wpec_product_emember_level' => 5 ) );
+		$order_id    = $this->order( 'paypal' )->get_id();
+		$action      = 'wp_ajax_wpec_order_action_set_paid_and_send_email';
+		remove_all_actions( $action );
+		add_action(
+			$action,
+			function () use ( $order_id, $product_id ) {
+				( new \WP_Express_Checkout\Integrations\Simple_WP_Membership() )->handle_signup( $this->paypal_payment(), $order_id, $product_id );
+				( new \WP_Express_Checkout\Integrations\Emember() )->handle_signup( $this->paypal_payment(), $order_id, $product_id );
+			}
+		);
+
+		do_action( $action );
+
+		foreach ( array( 'swpm_handle_subsc_signup_stand_alone', 'eMember_handle_subsc_signup_stand_alone' ) as $function ) {
+			$calls = $this->calls( $function );
+			$this->assertCount( 1, $calls );
+			$this->assertSame( 'buyer@example.com', $calls[0]['args'][0]['payer_email'] );
+			$this->assertSame( '', $calls[0]['args'][3], "Not the admin's member account." );
+		}
+	}
+
 	public function test_simple_membership_signs_up_the_stripe_buyer_with_the_stripe_customer_details() {
 		$product_id = WPEC_Test_Factory::create_product( '10', array( 'wpec_product_swpm_level' => 3 ) );
 

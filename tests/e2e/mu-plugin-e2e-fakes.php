@@ -388,7 +388,8 @@ namespace {
 								'captures' => array(
 									array(
 										'id'     => 'CAPTURE-' . $order['id'],
-										'status' => 'COMPLETED',
+										//The runner can set another status for an order (PENDING, DECLINED): the PayPal order itself is still COMPLETED.
+										'status' => isset( $order['capture_status'] ) ? $order['capture_status'] : 'COMPLETED',
 										'amount' => array(
 											'currency_code' => $amount['currency_code'],
 											'value'         => (string) $amount['value'],

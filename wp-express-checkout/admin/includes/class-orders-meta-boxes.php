@@ -7,6 +7,7 @@ use WP_Express_Checkout\Emails;
 use WP_Express_Checkout\Main;
 use WP_Express_Checkout\Order_Tags_Html;
 use WP_Express_Checkout\Orders;
+use WP_Express_Checkout\Payment_Processor;
 use WP_Express_Checkout\Products;
 use WP_Express_Checkout\Utils;
 use WP_Express_Checkout\Utils_Kses;
@@ -412,7 +413,7 @@ class Orders_Meta_Boxes {
 			</li>
             <?php } ?>
 			
-			<?php if ( !empty($is_manual_payment) && strtolower($order->get_status()) == 'pending' ) { ?>
+			<?php if ( strtolower($order->get_status()) == 'pending' ) { // A manual checkout order, or a PayPal order with a pending capture ?>
 			<li>
 				<a class="button wpec-order-action" data-action="set_paid_and_send_email" data-order="<?php echo esc_attr( $order->get_id() ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'set_paid_and_send_email' ) ); ?>" href="#">
 					<span class="dashicons dashicons-yes-alt"></span>
@@ -695,6 +696,9 @@ class Orders_Meta_Boxes {
 
 		Logger::log( "Calling send buyer email function." );
 		$response = Emails::send_buyer_email( $order );
+
+		// A PayPal order with a pending capture: run what runs for a completed capture (coupon, download limits, integrations), even if the email isn't sent.
+		Payment_Processor::complete_pending_payment( $order );
 
 		if ( ! $response ) {
 			wp_send_json_error( __( 'Something went wrong, email is not sent!', 'wp-express-checkout' ) );

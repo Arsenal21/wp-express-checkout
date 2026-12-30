@@ -163,6 +163,7 @@ class Test_Buyer_Data_Escaping extends WPEC_Ajax_Test_Case {
 						'captures' => array(
 							array(
 								'id'     => 'CAPTURE-1',
+								'status' => 'COMPLETED',
 								'amount' => array(
 									'value'         => '10.00',
 									'currency_code' => 'USD',

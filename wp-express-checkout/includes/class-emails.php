@@ -68,11 +68,13 @@ class Emails {
 	/**
 	 * Send email notification to seller if enabled.
 	 *
-	 * @param Order $order Buyer's order object.
+	 * @param Order  $order          Buyer's order object.
+	 * @param string $pending_notice Optional. For an order whose payment is still pending: the text to put above the email body
+	 *                               (the subject says that the payment is pending too).
 	 *
 	 * @return bool Whether the email was sent successfully.
 	 */
-	public static function send_seller_email( $order ) {
+	public static function send_seller_email( $order, $pending_notice = '' ) {
 		$wpec_plugin = Main::get_instance();
 		// Send email to seller if needs.
 		if ( ! $wpec_plugin->get_setting( 'send_seller_email' ) || empty( $wpec_plugin->get_setting( 'notify_email_address' ) ) ) {
@@ -112,6 +114,12 @@ class Emails {
 
 		$seller_email_body = Utils::apply_dynamic_tags( $seller_email_body, $args );
 		$seller_email_body = apply_filters( 'wpec_seller_notification_email_body', $seller_email_body, $order, $args );
+
+		if ( '' !== $pending_notice ) {
+			/* translators: %s is the subject of the seller email */
+			$seller_email_subject = sprintf( __( 'Payment pending: %s', 'wp-express-checkout' ), $seller_email_subject );
+			$seller_email_body    = $pending_notice . "\n\n" . $seller_email_body;
+		}
 
 		$result = self::send( $notify_email, $from_email, $seller_email_subject, $seller_email_body );
 
