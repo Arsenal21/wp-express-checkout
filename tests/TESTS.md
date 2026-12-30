@@ -283,3 +283,13 @@ Manual
 The previous test suite (`wp-express-checkout/tests/` and the `phpunit-tests.yml` workflow: 330 tests, 100 of them empty) was removed
 in November 2026, once this suite covered what it checked. Only its WooCommerce gateway tests (with fake WooCommerce classes) aren't
 replaced yet (see above).
+
+### Stripe webhook management
+
+[phpunit/tests/test-stripe-webhook-management.php](phpunit/tests/test-stripe-webhook-management.php) uses a fake Stripe SDK HTTP client to check:
+- Signing secrets without endpoint IDs can be removed in both modes, even without API keys.
+- Creation preserves existing enabled or disabled endpoints without creating duplicates.
+- Disabled endpoints show a warning with Create hidden and keep their settings for re-enabling in Stripe.
+- Explicit Delete Webhooks removes both enabled and disabled endpoints in live and test modes.
+- Failed retrieval or deletion preserves settings and blocks duplicate creation.
+- Endpoints confirmed missing can be replaced or cleared; changing test mode preserves live mode settings.

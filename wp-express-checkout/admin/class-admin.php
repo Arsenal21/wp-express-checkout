@@ -1288,7 +1288,7 @@ class Admin {
 			'nonce_delete_stripe_webhook'  => wp_create_nonce( 'wpec-delete-stripe-webhook' ),
 		) );
 
-		echo wp_kses_post( wpautop(__( 'The webhook creates the order when the buyer pays but doesn\'t come back to the site, and for delayed payment methods such as SEPA Direct Debit. Leave it empty to keep it off.', 'wp-express-checkout' )));
+		echo wp_kses_post( wpautop(__( 'The webhook creates the order when the buyer pays but doesn\'t come back to the site, and for delayed payment methods such as SEPA Direct Debit. Optional. Use Create Webhook to turn it on, or Delete Webhooks to turn it off.', 'wp-express-checkout' )));
 	}
 	
 	public function load_stripe_button_appearance_scripts() {

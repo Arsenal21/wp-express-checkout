@@ -55,6 +55,11 @@ class Stripe_Webhook {
         );
 
         if (empty($webhook_id)) {
+            if (self::get_webhook_signing_secret($mode) !== '') {
+                $result['status'] = 'warning';
+                $result['msg'] = __('A webhook signing secret is stored without a webhook ID. Use Delete Webhooks to turn it off, or Create Webhook to replace it.', 'wp-express-checkout');
+                return $result;
+            }
             $result['msg'] = __("No webhook found. Use the following Create Webhook button to create a new webhook automatically in your Stripe account.",  'wp-express-checkout' );
             return $result;
         }
@@ -79,18 +84,17 @@ class Stripe_Webhook {
                 $result['msg'] = __('Webhook exists. If you still have issues with webhooks, you can delete it and create again.',  'wp-express-checkout' );
                 $result['hidebtn'] = true;
             } else {
-                Logger::log('The status current stripe webhook (ID: '.$webhook_id.') is disabled.', false);
-                Logger::log('Erasing this webhook id so a new one can be created.', true);
-
-                Main::get_instance()->update_settings('stripe_' . $mode . '_webhook_id', '');
-                Main::get_instance()->update_settings('stripe_' . $mode . '_webhook_secret', '');
-
                 $result['status'] = 'warning';
-                $result['msg'] = __('Webhook is disabled. Use the Create Webhook button to create a new one.', 'wp-express-checkout');
-                $result['hidebtn'] = false;
+                $result['msg'] = __('Webhook is disabled in Stripe. Re-enable it in your Stripe account to resume webhook delivery, or use Delete Webhooks to remove it.', 'wp-express-checkout');
+                $result['hidebtn'] = true;
             }
 
         } catch (\Stripe\Exception\ApiErrorException $e) {
+            if ($e->getStripeCode() === 'resource_missing') {
+                $this->clear_webhook_settings($mode);
+                $result['msg'] = __('Webhook no longer exists. Use the Create Webhook button to create a new one.', 'wp-express-checkout');
+                return $result;
+            }
             $msg = $e->getMessage();
             // Logger::log($msg, false);
             $result['msg'] = $msg;
@@ -122,6 +126,16 @@ class Stripe_Webhook {
 			$result['msg']    = __( 'Invalid mode specified', 'wp-express-checkout' );
 			wp_send_json( $result );
 		}
+
+        // Check server-side too: the Create button can be submitted more than once.
+        if (Main::get_instance()->get_setting('stripe_' . $mode . '_webhook_id')) {
+            $existing = $this->check_webhook($mode);
+            if (Main::get_instance()->get_setting('stripe_' . $mode . '_webhook_id')) {
+                // Keep the existing endpoint on success or an inconclusive API error.
+                wp_send_json($existing);
+                return;
+            }
+        }
 
         $endpoint_url = self::get_endpoint_url();
 
@@ -209,6 +223,7 @@ class Stripe_Webhook {
         $ppdg = Main::get_instance();
         $webhook_id = $ppdg->get_setting('stripe_' . $mode . '_webhook_id');
         if(empty($webhook_id)){
+            $this->clear_webhook_settings($mode);
             return true;
         }
 
@@ -230,17 +245,25 @@ class Stripe_Webhook {
                 Logger::log('Webhook of id: '. $webhook_id . ' could not be deleted', false);
                 return false;
             } else {
-                $ppdg->update_settings('stripe_' . $mode . '_webhook_id', '');
-                $ppdg->update_settings('stripe_' . $mode . '_webhook_secret', '');
+                $this->clear_webhook_settings($mode);
                 return true;
             }
 
         } catch (\Stripe\Exception\ApiErrorException $e) {
+            if ($e->getStripeCode() === 'resource_missing') {
+                $this->clear_webhook_settings($mode);
+                return true;
+            }
             $msg = $e->getMessage();
             Logger::log('Webhook of id: '. $webhook_id . ' could not be deleted', false);
             Logger::log($msg, false);
             return false;
         }
+    }
+
+    private function clear_webhook_settings($mode) {
+        Main::get_instance()->update_settings('stripe_' . $mode . '_webhook_id', '');
+        Main::get_instance()->update_settings('stripe_' . $mode . '_webhook_secret', '');
     }
 
     public static function get_stripe_secret_key($mode) {

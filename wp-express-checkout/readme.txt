@@ -178,7 +178,8 @@ None
 
 = 2.5.8 =
 * Added optional Stripe webhooks so orders are created when the buyer doesn't return to the site after paying, including support for delayed payment methods such as SEPA Direct Debit.
-* Added controls in the Stripe API Credentials settings to create, check, and delete live and test webhooks automatically. Webhook management reports missing API keys and deletion failures.
+* Added controls in the Stripe API Credentials settings to create, check, and delete live and test webhooks. Existing endpoints are preserved when Create is requested again. Disabled endpoints show a warning and can be re-enabled in Stripe or removed using Delete Webhooks.
+* Webhook management reports missing API keys and deletion failures, preserves settings on API errors, clears settings for endpoints confirmed missing, and allows deletion of signing secrets stored without a webhook ID.
 
 = 2.5.7 =
 * Download links now work only for paid orders. Previously, a pending manual checkout order (not yet marked as paid) could show and use its download link on a Thank You page that uses the [wpec_ty_downloads] or [wpec_ty field=download_link] shortcode, and the links of refunded orders kept working. Thanks to Mike Reavey for the responsible disclosure.
