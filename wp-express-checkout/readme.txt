@@ -176,6 +176,9 @@ None
 
 == Changelog ==
 
+= WIP =
+* PayPal payments that PayPal holds (pending capture) are now saved as pending orders instead of paid, with no download link until the admin marks the order as paid. The seller gets an email saying the payment is pending. Declined captures no longer create an order.
+
 = 2.5.8 =
 * Added optional Stripe webhooks so orders are created when the buyer doesn't return to the site after paying, including support for delayed payment methods such as SEPA Direct Debit.
 * Added controls in the Stripe API Credentials settings to create, check, and delete live and test webhooks. Existing endpoints are preserved when Create is requested again. Disabled endpoints show a warning and can be re-enabled in Stripe or removed using Delete Webhooks.
